@@ -1,6 +1,6 @@
 <?xml version='1.0' encoding='utf-8'?>
 <mujoco model="evt2">
-  <!-- Derived from evt2.xml; non-foot primitive collisions from evt2_mjlab.xml. Source inertials, passive dynamics, motors, sensors and ground are preserved. Foot capsules fit inside the original cylinders. Solver options use framework defaults. -->
+  <!-- Derived from evt2.xml; non-foot primitive collisions from evt2_mjlab.xml. Source inertials, passive dynamics, motors, sensors and ground are preserved. Foot collision cylinders match xSIM_MUJOCO evt2.xml. Solver options use framework defaults. -->
   <compiler angle="radian" meshdir="../meshes/" />
   <option actuatorgroupdisable="0 1 3" />
   <!-- 禁用位置传感器 -->
@@ -293,13 +293,13 @@
                   <inertial pos="0.024536 -1.7e-05 -0.033593" quat="0.000973792 0.727447 0.00122134 0.686162" mass="0.888892" diaginertia="0.00514091 0.004839 0.000764092" />
                   <joint name="ankle_roll_l_joint" class="ankle_motor" pos="0 0 0" axis="1 0 0" range="-0.523599 0.523599" actuatorfrcrange="-55 55" />
                   <geom type="mesh" contype="0" conaffinity="0" group="1" density="0" rgba="0.752941 0.752941 0.752941 1" mesh="ankle_roll_l_link" />
-                  <geom name="foot_left_front_outer" size="0.012 0.018" pos="0.085 -0.03 -0.046" quat="0.707105 0 0.707108 0" type="capsule" rgba="0.752941 0.752941 0.752941 1" density="0" group="3" />
-                  <geom name="foot_left_front_inner" size="0.012 0.018" pos="0.085 0.03 -0.046" quat="0.707105 0 0.707108 0" type="capsule" rgba="0.752941 0.752941 0.752941 1" density="0" group="3" />
-                  <geom name="foot_left_mid_outer" size="0.01 0.09" pos="0.045 -0.02 -0.046" quat="0.707105 0 -0.707108 0" type="capsule" rgba="0.752941 0.752941 0.752941 1" density="0" group="3" />
-                  <geom name="foot_left_mid_inner" size="0.01 0.09" pos="0.045 0.02 -0.046" quat="0.707105 0 -0.707108 0" type="capsule" rgba="0.752941 0.752941 0.752941 1" density="0" group="3" />
-                  <geom name="foot_left_strip_outer" size="0.012 0.098" pos="0.045 -0.01 -0.046" quat="0.707105 0 -0.707108 0" type="capsule" rgba="0.752941 0.752941 0.752941 1" density="0" group="3" />
-                  <geom name="foot_left_strip_center" size="0.012 0.108" pos="0.045 0 -0.046" quat="0.707105 0 -0.707108 0" type="capsule" rgba="0.752941 0.752941 0.752941 1" density="0" group="3" />
-                  <geom name="foot_left_strip_inner" size="0.012 0.098" pos="0.045 0.01 -0.046" quat="0.707105 0 -0.707108 0" type="capsule" rgba="0.752941 0.752941 0.752941 1" density="0" group="3" />
+                  <geom name="foot_left_front_outer" size="0.012 0.03" pos="0.085 -0.03 -0.046" quat="0.707105 0 0.707108 0" type="cylinder" rgba="0.752941 0.752941 0.752941 1" density="0" group="3" />
+                  <geom name="foot_left_front_inner" size="0.012 0.03" pos="0.085 0.03 -0.046" quat="0.707105 0 0.707108 0" type="cylinder" rgba="0.752941 0.752941 0.752941 1" density="0" group="3" />
+                  <geom name="foot_left_mid_outer" size="0.01 0.1" pos="0.045 -0.02 -0.046" quat="0.707105 0 -0.707108 0" type="cylinder" rgba="0.752941 0.752941 0.752941 1" density="0" group="3" />
+                  <geom name="foot_left_mid_inner" size="0.01 0.1" pos="0.045 0.02 -0.046" quat="0.707105 0 -0.707108 0" type="cylinder" rgba="0.752941 0.752941 0.752941 1" density="0" group="3" />
+                  <geom name="foot_left_strip_outer" size="0.012 0.11" pos="0.045 -0.01 -0.046" quat="0.707105 0 -0.707108 0" type="cylinder" rgba="0.752941 0.752941 0.752941 1" density="0" group="3" />
+                  <geom name="foot_left_strip_center" size="0.012 0.12" pos="0.045 0 -0.046" quat="0.707105 0 -0.707108 0" type="cylinder" rgba="0.752941 0.752941 0.752941 1" density="0" group="3" />
+                  <geom name="foot_left_strip_inner" size="0.012 0.11" pos="0.045 0.01 -0.046" quat="0.707105 0 -0.707108 0" type="cylinder" rgba="0.752941 0.752941 0.752941 1" density="0" group="3" />
                 </body>
               </body>
               <geom name="knee_pitch_l_link_collision_0" type="capsule" size="0.035 0.13" pos="0.0 0.0 -0.18" quat="1.0 0.0 0.0 0.0" contype="1" conaffinity="1" condim="3" friction="1.0 0.005 0.0001" density="0" group="3" />
@@ -336,13 +336,13 @@
                   <inertial pos="0.024536 1.7e-05 -0.033593" quat="-0.000973792 0.727447 -0.00122134 0.686162" mass="0.888892" diaginertia="0.00514091 0.004839 0.000764092" />
                   <joint name="ankle_roll_r_joint" class="ankle_motor" pos="0 0 0" axis="1 0 0" range="-0.523599 0.523599" actuatorfrcrange="-55 55" />
                   <geom type="mesh" contype="0" conaffinity="0" group="1" density="0" rgba="0.752941 0.752941 0.752941 1" mesh="ankle_roll_r_link" />
-                  <geom name="foot_right_front_outer" size="0.012 0.018" pos="0.085 -0.03 -0.046" quat="0.707105 0 0.707108 0" type="capsule" rgba="0.752941 0.752941 0.752941 1" density="0" group="3" />
-                  <geom name="foot_right_front_inner" size="0.012 0.018" pos="0.085 0.03 -0.046" quat="0.707105 0 0.707108 0" type="capsule" rgba="0.752941 0.752941 0.752941 1" density="0" group="3" />
-                  <geom name="foot_right_mid_outer" size="0.01 0.09" pos="0.045 -0.02 -0.046" quat="0.707105 0 -0.707108 0" type="capsule" rgba="0.752941 0.752941 0.752941 1" density="0" group="3" />
-                  <geom name="foot_right_mid_inner" size="0.01 0.09" pos="0.045 0.02 -0.046" quat="0.707105 0 -0.707108 0" type="capsule" rgba="0.752941 0.752941 0.752941 1" density="0" group="3" />
-                  <geom name="foot_right_strip_outer" size="0.012 0.098" pos="0.045 -0.01 -0.046" quat="0.707105 0 -0.707108 0" type="capsule" rgba="0.752941 0.752941 0.752941 1" density="0" group="3" />
-                  <geom name="foot_right_strip_center" size="0.012 0.108" pos="0.045 0 -0.046" quat="0.707105 0 -0.707108 0" type="capsule" rgba="0.752941 0.752941 0.752941 1" density="0" group="3" />
-                  <geom name="foot_right_strip_inner" size="0.012 0.098" pos="0.045 0.01 -0.046" quat="0.707105 0 -0.707108 0" type="capsule" rgba="0.752941 0.752941 0.752941 1" density="0" group="3" />
+                  <geom name="foot_right_front_outer" size="0.012 0.03" pos="0.085 -0.03 -0.046" quat="0.707105 0 0.707108 0" type="cylinder" rgba="0.752941 0.752941 0.752941 1" density="0" group="3" />
+                  <geom name="foot_right_front_inner" size="0.012 0.03" pos="0.085 0.03 -0.046" quat="0.707105 0 0.707108 0" type="cylinder" rgba="0.752941 0.752941 0.752941 1" density="0" group="3" />
+                  <geom name="foot_right_mid_outer" size="0.01 0.1" pos="0.045 -0.02 -0.046" quat="0.707105 0 -0.707108 0" type="cylinder" rgba="0.752941 0.752941 0.752941 1" density="0" group="3" />
+                  <geom name="foot_right_mid_inner" size="0.01 0.1" pos="0.045 0.02 -0.046" quat="0.707105 0 -0.707108 0" type="cylinder" rgba="0.752941 0.752941 0.752941 1" density="0" group="3" />
+                  <geom name="foot_right_strip_outer" size="0.012 0.11" pos="0.045 -0.01 -0.046" quat="0.707105 0 -0.707108 0" type="cylinder" rgba="0.752941 0.752941 0.752941 1" density="0" group="3" />
+                  <geom name="foot_right_strip_center" size="0.012 0.12" pos="0.045 0 -0.046" quat="0.707105 0 -0.707108 0" type="cylinder" rgba="0.752941 0.752941 0.752941 1" density="0" group="3" />
+                  <geom name="foot_right_strip_inner" size="0.012 0.11" pos="0.045 0.01 -0.046" quat="0.707105 0 -0.707108 0" type="cylinder" rgba="0.752941 0.752941 0.752941 1" density="0" group="3" />
                 </body>
               </body>
               <geom name="knee_pitch_r_link_collision_0" type="capsule" size="0.035 0.13" pos="0.0 0.0 -0.18" quat="1.0 0.0 0.0 0.0" contype="1" conaffinity="1" condim="3" friction="1.0 0.005 0.0001" density="0" group="3" />

@@ -126,8 +126,8 @@ class EvtRobotCfg:
   mesh_dir: Path = _ASSET_DIR / "meshes"
   root_pos: tuple[float, float, float] = (0.0, 0.0, 0.95)
   soft_joint_pos_limit_factor: float = 0.9
-  delay_min_lag: int = 0
-  delay_max_lag: int = 0
+  delay_min_lag: int = 1
+  delay_max_lag: int = 5
   joints: tuple[JointCfg, ...] = field(default_factory=default_joints)
 
   def __post_init__(self) -> None:

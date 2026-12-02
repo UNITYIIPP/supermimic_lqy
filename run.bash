@@ -5,13 +5,15 @@ uv run --no-project --python .venv-cu128/bin/python \
   --output-dir data/evt
 
 #train
-CUDA_VISIBLE_DEVICES=0 uv run --no-project --python .venv-cu128/bin/python \
+CUDA_VISIBLE_DEVICES=0 .venv/bin/python \
   src/supermimic/scripts/train.py \
   SuperMimic-MaxCoord-EVT \
-  --motion-file 'data/evt/*.npz' \
+  --motion-file '/mnt/dataset/lqi3lr/dyh/supermimic/data/evt/*.npz' \
   --num-envs 4096 \
   --runner.actor-obs proprio \
-  --runner.run-name evt_multi_motion
+  --runner.run-name evt_lafan_ama_motion_restore_MaxCoord \
+  --env.sim.mujoco.iterations 20 \
+  --env.sim.mujoco.ls-iterations 40
 
 CUDA_VISIBLE_DEVICES=3 WANDB_MODE=online uv run --no-dev \
   src/supermimic/scripts/train.py \
@@ -38,19 +40,19 @@ CUDA_VISIBLE_DEVICES=1 WANDB_MODE=online uv run --no-dev \
   --env.sim.mujoco.iterations 20 \
   --env.sim.mujoco.ls-iterations 40
 
-
+SuperMimic-MaxCoord-EVT
 #play
-CUDA_VISIBLE_DEVICES=3 MUJOCO_GL=egl uv run --no-dev \
+CUDA_VISIBLE_DEVICES=1 MUJOCO_GL=egl uv run --no-dev \
   src/supermimic/scripts/play.py \
-  SuperMimic-GenCoord-EVT \
-  --wandb-path '244033717-huazhong-university-of-science-and-technology/supermimic/enmyex61' \
+  SuperMimic-MaxCoord-EVT \
+  --wandb-path '244033717-huazhong-university-of-science-and-technology/supermimic/9c284j8u' \
   --motion-file '/mnt/dataset/lqi3lr/dyh/supermimic/data/evt_seed_lafan/walk1_subject1.npz' \
   --viewer none \
   --video \
   --video-duration 230 \
-  --video-dir 'logs/SuperMimic-GenCoord-EVT/2026-11-22_19-33-40/videos/play' \
+  --video-dir 'logs/SuperMimic-MaxCoord-EVT/2026-12-02_13-39-08/videos/play' \
   --export-onnx \
-  --export-dir 'logs/SuperMimic-GenCoord-EVT/2026-11-22_19-33-40/exports'
+  --export-dir 'logs/SuperMimic-MaxCoord-EVT/2026-12-02_13-39-08/exports'
 
 #export
 uv run --no-dev \
