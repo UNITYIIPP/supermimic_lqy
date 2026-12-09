@@ -59,7 +59,7 @@ class BaseRunnerCfg:
   save_interval: int = 1000
   history_length: int = 1
   termination_softness: float = 0.05
-  dynamics_hidden_dims: tuple[int, ...] = (1024, 1024, 1024)
+  dynamics_hidden_dims: tuple[int, ...] = (2048, 2048, 2048)
   wm: WorldModelLearnerCfg = field(default_factory=WorldModelLearnerCfg)
 
 

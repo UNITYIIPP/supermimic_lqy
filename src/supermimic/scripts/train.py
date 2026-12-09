@@ -11,6 +11,7 @@ from mjlab.envs import ManagerBasedRlEnvCfg
 from mjlab.tasks.registry import list_tasks, load_env_cfg
 
 import supermimic.tasks  # noqa: F401
+from supermimic.runners.party_runner import PartyRunner, PartyRunnerCfg
 from supermimic.runners.supermimic_runner import SuperMimicRunner, SuperMimicRunnerCfg
 from supermimic.scripts.train_utils import (
   create_env,
@@ -40,6 +41,31 @@ class TrainConfig:
     )
 
 
+@dataclass
+class PartyTrainConfig:
+  """Training with the PartyMimic recipe (tasks named ``SuperMimic-Party-*``)."""
+
+  env: ManagerBasedRlEnvCfg
+  runner: PartyRunnerCfg
+
+  num_envs: int = 4096
+  device: str | None = None
+  registry_name: str | None = None
+  motion_file: str | None = None
+  """A packed motion directory (``supermimic.scripts.convert_party_motions``),
+  one ``.npz`` clip, a comma list or a quoted glob."""
+
+  @staticmethod
+  def from_task(task_id: str) -> "PartyTrainConfig":
+    return PartyTrainConfig(
+      env=load_env_cfg(task_id, play=False), runner=PartyRunnerCfg()
+    )
+
+
+def is_party_task(task_id: str) -> bool:
+  return "-Party-" in task_id
+
+
 def main() -> None:
   # Parse first argument to choose the task.
   all_tasks = list_tasks()
@@ -49,10 +75,12 @@ def main() -> None:
     return_unknown_args=True,
     config=mjlab.TYRO_FLAGS,
   )
+  party = is_party_task(chosen_task)
+  config_cls = PartyTrainConfig if party else TrainConfig
   args = tyro.cli(
-    TrainConfig,
+    config_cls,
     args=remaining_args,
-    default=TrainConfig.from_task(chosen_task),
+    default=config_cls.from_task(chosen_task),
     config=mjlab.TYRO_FLAGS,
   )
 
@@ -77,8 +105,24 @@ def main() -> None:
   if not args.env.commands["motion"].motion_file:
     raise ValueError(
       "No reference motion selected. For EVT, convert its motions with "
-      "supermimic.scripts.convert_evt_motions and pass --motion-file."
+      "supermimic.scripts.convert_evt_motions (or convert_party_motions for the "
+      "PartyMimic recipe) and pass --motion-file."
     )
+
+  if party:
+    # The recipe's reward scale, reset sampling and allocation live on the motion
+    # command; the runner configuration is their single source.
+    args.env.commands["motion"].party = args.runner.env_params()
+    args.env.seed = args.runner.seed
+    env = create_env(args.env, args.num_envs, device)
+    PartyRunner(
+      env=env,
+      cfg=args.runner,
+      task_id=chosen_task,
+      registry_name=args.registry_name,
+      device=device,
+    ).run()
+    return
 
   # Auto-detect representation from task_id if not explicitly set
   if "MaxCoord" in chosen_task and args.runner.representation == "gencoord":
