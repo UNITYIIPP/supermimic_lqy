@@ -56,6 +56,14 @@ CSV_COLUMNS = (
   "al_n_cool",
   "al_noise",
 )
+WRIST_COLUMNS = (
+  "wrist_pos_err",  # Per-step RMS over both wrists, in metres.
+  "wrist_l_err",
+  "wrist_r_err",
+  "wrist_rew",  # Contribution to sim_rew.
+  "wrist_err_loaded",
+  "wrist_err_unloaded",
+)
 
 
 @dataclass
@@ -137,9 +145,23 @@ class PartyRunner:
     if torch.cuda.is_available():
       torch.cuda.empty_cache()
     motion, alloc = self.core.motion, self.core.alloc
+    if self.core.log_wrists:
+      payload = self.core.layout.payload
+      self.loaded = (
+        payload.sum(-1) > 0
+        if payload is not None
+        else torch.zeros(env.num_envs, dtype=torch.bool, device=device)
+      )
+      print(
+        f"[INFO] Wrists: {int(self.loaded.sum())}/{env.num_envs} loaded, "
+        f"max {cfg.mdp.wrist_payload:g} kg each, p0={cfg.mdp.payload_p0:g}, "
+        f"weight={cfg.mdp.wrist_kernel:g}, std={self.core.mdp.cfg.wrist_std:g} m, "
+        f"xi={self.core.layout.dim}, WM input={self.learner.wm.in_dim}"
+      )
     print(
       f"[INFO] Motion library: {len(motion.names):,} clips, {motion.num_frames:,} "
-      f"frames, {motion.num_bins:,} one-second bins"
+      f"frames, {motion.num_bins:,} one-second bins; reference interface "
+      f"{cfg.learner.interface} (goal {self.learner.goal_dim})"
     )
     if alloc is not None:
       top = alloc.prior.argsort(descending=True)[:3].tolist()
@@ -163,6 +185,10 @@ class PartyRunner:
       self._load(cfg.resume, resume=True)
     elif cfg.init:
       self._load(cfg.init, resume=False)
+    else:
+      self.learner.fit_kp2q(cfg.seed)  # sparse5 only; a checkpoint carries its own.
+      if torch.cuda.is_available():
+        torch.cuda.empty_cache()  # The fit's blocks, before the simulator needs them.
 
   # ------------------------------------------------------------------ checkpoints
   def _meta(self) -> dict:
@@ -189,6 +215,17 @@ class PartyRunner:
       raise ValueError(f"{path}: the checkpoint's joints differ from this robot's")
     if resume and "opt_pi" not in ck:
       raise ValueError(f"{path}: no optimizer state; resume needs party.pt")
+    saved_mdp = ck.get("runner_cfg", {}).get("mdp", {})
+    if (saved_mdp.get("wrist_payload", 0) > 0) != (self.cfg.mdp.wrist_payload > 0):
+      raise ValueError(
+        f"{path}: wrist payload changes the world model and critic input sizes"
+      )
+    saved = ck.get("runner_cfg", {}).get("learner", {}).get("interface", "joint")
+    if saved != self.cfg.learner.interface:
+      raise ValueError(
+        f"{path} was trained with the {saved} interface; this run uses "
+        f"{self.cfg.learner.interface} (--runner.learner.interface)"
+      )
     self.learner.load_state_dict(ck, optimizers=resume)
     if not resume:
       print(
@@ -279,6 +316,8 @@ class PartyRunner:
       out = self.learner.collect_step()
       self.sim_steps += self.env.num_envs
       stats["r"].append(out["r"].mean())
+      if self.core.log_wrists:
+        stats["wrist"].append(out["wrist"])
       for k in ("n_done", "n_term", "ep_len_sum", "ep_ret_norm_sum"):
         stats[k].append(out[k])
       self.logger.process_env_step(raw.reward_buf, raw.reset_buf, raw.extras)
@@ -290,11 +329,15 @@ class PartyRunner:
     self._init_wandb(log_dir)
     csv_path = log_dir / "train_log.csv"
     csv = open(csv_path, "a")
-    csv.write(",".join(CSV_COLUMNS) + "\n")
+    columns = CSV_COLUMNS + (WRIST_COLUMNS if core.log_wrists else ())
+    csv.write(",".join(columns) + "\n")
     csv.flush()
 
     def fresh_stats():
-      return {k: [] for k in ("r", "n_done", "n_term", "ep_len_sum", "ep_ret_norm_sum")}
+      return {
+        k: []
+        for k in ("r", "n_done", "n_term", "ep_len_sum", "ep_ret_norm_sum", "wrist")
+      }
 
     def fresh_agg():
       return {k: [] for k in ("wm", "wm8", "pi", "v", "ir", "gn", "surv")}
@@ -383,6 +426,12 @@ class PartyRunner:
           "v_skip": int(learner.v_skip),
           "v_sat": float(learner.v_sat),
         }
+        if core.log_wrists:
+          wrist = torch.stack(stats["wrist"]).mean(0)
+          groups = torch.stack((self.loaded, ~self.loaded))
+          errors = (groups * wrist[:, 0]).sum(1) / groups.sum(1).clamp_min(1)
+          values = torch.cat((wrist.mean(0), errors)).tolist()
+          row.update(zip(WRIST_COLUMNS, values, strict=True))
         diag = core.alloc.diag() if core.alloc is not None else {}
         for k in ("ent", "top1", "n_on", "n_cool", "noise"):
           row[f"al_{k}"] = diag.get(k, float("nan"))
@@ -390,7 +439,7 @@ class PartyRunner:
         csv.write(
           ",".join(
             f"{row[c]:.6g}" if isinstance(row[c], float) else str(row[c])
-            for c in CSV_COLUMNS
+            for c in columns
           )
           + "\n"
         )
@@ -415,6 +464,8 @@ class PartyRunner:
           "Party/gcons_cos": gc[1],
           "Party/gcons_den": gc[2],
         }
+        if learner.kp_aux > 0:
+          losses["Party/kp_aux_rms"] = float(learner.kp_diag[0])
         self.logger.log(
           it=log_count,
           total_it=(cfg.iterations - self.start_it) // cfg.log_every,

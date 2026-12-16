@@ -25,6 +25,13 @@ FK_CHUNK = 65_536
 GOAL_ROOT_DIM = 15  # Per goal frame: root displacement 3, rot6d 6, linear 3, angular 3.
 GOAL_Q_OFFSET = GOAL_ROOT_DIM  # Joint positions q(f+1) in the goal vector.
 KP_ERR_DIM = 4 * 3 + 4 * 3 + 3
+# What the policy is told about the reference. "joint": root motion plus joint
+# positions and velocities per goal frame. "sparse5": poses of five keypoints
+# (pelvis, head, wrists, ankles) per goal frame; no joint or velocity channel.
+INTERFACES = ("joint", "sparse5")
+# Per sparse5 goal frame: pelvis position + rot6d (9), head rot6d (6), then left
+# wrist, right wrist, left ankle, right ankle position + rot6d (9 each).
+SPARSE5_FRAME = 9 + 6 + 4 * 9
 
 
 class DerivedJointVel:
@@ -89,7 +96,14 @@ class PartyMotion:
     self.kp = [tracked.index(n) for n in (tracked[0], *keypoints)]
     if len(self.kp) != 6:
       raise ValueError("the keypoint block needs five bodies besides the root")
+    self.interface = "joint"
     self.ref_contact: torch.Tensor | None = None
+
+  def set_interface(self, interface: str) -> None:
+    """The reference interface of the policy goal (``INTERFACES``)."""
+    if interface not in INTERFACES:
+      raise ValueError(f"unknown interface {interface!r}; choose from {INTERFACES}")
+    self.interface = interface
 
   # ------------------------------------------------------------------ indexing
   def clip_of(self, f: torch.Tensor) -> torch.Tensor:
@@ -128,20 +142,33 @@ class PartyMotion:
     return self.kin.forward(*self.ref_state(f))
 
   def keypoints(self, f):
-    p, R, _, _ = self.bodies(f)
-    return p[..., self.kp, :], R[..., self.kp, :, :]
+    """World positions and rotations of the keypoints (root, head, wrists,
+    ankles) at frames ``f``; positions only need the pose, not the velocities."""
+    rel, R = self.kin.pose(self.root_R(f), self.q[f], self.kp)
+    return self.root_p[f].unsqueeze(-2) + rel, R
 
   # ------------------------------------------------------------------ goal
   def goal_dim(self, k: int) -> int:
+    if self.interface == "sparse5":
+      return k * SPARSE5_FRAME
     return k * (GOAL_ROOT_DIM + 2 * self.q.shape[-1])
 
   def goal(self, f: torch.Tensor, k: int) -> torch.Tensor:
     """Goal from the reference alone: ``k`` future frames in the heading frame of
-    the current reference frame. Per frame: root displacement, rot6d, root linear
-    and angular velocity in that frame's own root frame, joint positions and
-    0.1 x joint velocities."""
+    the current reference frame. ``joint``: per frame root displacement, rot6d,
+    root linear and angular velocity in that frame's own root frame, joint
+    positions and 0.1 x joint velocities. ``sparse5``: per frame the keypoint
+    poses (layout of ``SPARSE5_FRAME``)."""
     fut = self.future_frames(f, k)
     Ht = yaw_mat(self.root_R(f)).transpose(-1, -2).unsqueeze(1)
+    if self.interface == "sparse5":
+      Hk = Ht.unsqueeze(2)
+      kp_p, kp_R = self.keypoints(fut)  # (B, k, 6, 3), (B, k, 6, 3, 3)
+      p = mv3(Hk, kp_p - self.root_p[f][:, None, None])
+      r = mat_to_6d(mm3(Hk, kp_R))
+      limbs = torch.cat((p[:, :, 2:], r[:, :, 2:]), -1).flatten(-2)
+      feats = torch.cat((p[:, :, 0], r[:, :, 0], r[:, :, 1], limbs), -1)
+      return feats.reshape(f.shape[0], -1)
     R = self.root_R(fut)
     Rt = R.transpose(-1, -2)
     feats = torch.cat(

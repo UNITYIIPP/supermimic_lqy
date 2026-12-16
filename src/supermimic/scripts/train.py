@@ -18,6 +18,7 @@ from supermimic.scripts.train_utils import (
   download_registry_motions,
   setup_device,
 )
+from supermimic.tasks.party_env_cfgs import configure_party
 
 
 @dataclass
@@ -112,7 +113,7 @@ def main() -> None:
   if party:
     # The recipe's reward scale, reset sampling and allocation live on the motion
     # command; the runner configuration is their single source.
-    args.env.commands["motion"].party = args.runner.env_params()
+    configure_party(args.env, args.runner.env_params())
     args.env.seed = args.runner.seed
     env = create_env(args.env, args.num_envs, device)
     PartyRunner(

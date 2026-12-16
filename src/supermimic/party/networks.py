@@ -177,13 +177,57 @@ class WorldModel(nn.Module):
     )
 
 
+class FrozenMLP(nn.Module):
+  """A trained ELU MLP with its input standardization, held as buffers: no
+  optimizer or Polyak average touches it, and it is saved and exported with the
+  module that owns it."""
+
+  def __init__(self, inp: int, hidden: Sequence[int], out: int):
+    super().__init__()
+    dims = [inp, *hidden, out]
+    self.n = len(dims) - 1
+    for i, (a, b) in enumerate(zip(dims[:-1], dims[1:], strict=True)):
+      self.register_buffer(f"w{i}", torch.zeros(b, a))
+      self.register_buffer(f"b{i}", torch.zeros(b))
+    self.register_buffer("mu", torch.zeros(inp))
+    self.register_buffer("sd", torch.ones(inp))
+
+  def forward(self, x: torch.Tensor) -> torch.Tensor:
+    x = (x - self.mu) / self.sd
+    for i in range(self.n):
+      x = nn.functional.linear(x, getattr(self, f"w{i}"), getattr(self, f"b{i}"))
+      if i < self.n - 1:
+        x = nn.functional.elu(x)
+    return x
+
+  @torch.no_grad()
+  def load_from(self, net: nn.Sequential, mu: torch.Tensor, sd: torch.Tensor) -> None:
+    """Copy the Linear layers of ``mlp(inp, hidden, out)`` trained on (x - mu) / sd."""
+    linears = [m for m in net if isinstance(m, nn.Linear)]
+    assert len(linears) == self.n
+    for i, m in enumerate(linears):
+      getattr(self, f"w{i}").copy_(m.weight)
+      getattr(self, f"b{i}").copy_(m.bias)
+    self.mu.copy_(mu), self.sd.copy_(sd)
+
+
 class Policy(nn.Module):
-  """``a = dec(tanh(enc(goal)), obs history) + (q_ref(f+1) - q0) / alpha``.
+  """``a = dec(tanh(enc(goal)), obs history) + reference action``.
 
   The last ``KP_ERR_DIM`` entries of every observation are the keypoint-error
-  block; the decoder gets it of the newest step only. The reference-action skip
-  reads ``q_ref(f+1)`` from the raw goal at ``ref_offset``, so the network only
-  learns the correction to tracking the reference with the PD controller.
+  block; the decoder gets it of the newest step only. The network only learns
+  the correction to tracking the reference with the PD controller:
+
+  - ``ref_offset`` (joint interface): the reference action is
+    ``(q_ref(f+1) - q0) / alpha``, with ``q_ref(f+1)`` read from the raw goal at
+    that offset.
+  - ``kp_hidden`` (sparse5 interface, whose goal has no joints): it is
+    ``kp2q(goal) / alpha``, ``kp2q`` a frozen MLP from the raw goal to
+    ``q_ref(f+1) - q0`` that is fit to the motion library before training.
+  - neither: the action base is the default pose.
+
+  ``kp_aux`` > 0 adds a linear head ``aux`` on the motion latent with that many
+  outputs, the auxiliary prediction of the goal frames' joint positions.
   """
 
   def __init__(
@@ -191,20 +235,23 @@ class Policy(nn.Module):
     obs_dim: int,
     goal_dim: int,
     act_dim: int,
-    ref_offset: int,
-    ref_q0: Sequence[float],
-    ref_alpha: Sequence[float],
+    ref_offset: int | None,
+    q0: Sequence[float],
+    alpha: Sequence[float],
     hist: int = 10,
     z_dim: int = 32,
     enc_hidden: Sequence[int] = (2048, 1024, 512, 256),
     dec_hidden: Sequence[int] = (2048, 1024, 512, 256),
+    kp_hidden: Sequence[int] | None = None,
+    kp_aux: int = 0,
   ):
     super().__init__()
     self.hist, self.obs_err, self.ref_off = hist, KP_ERR_DIM, ref_offset
     self.obs_dim, self.goal_dim, self.act_dim = obs_dim, goal_dim, act_dim
     base = obs_dim - self.obs_err
-    self.register_buffer("ref_q0", torch.tensor(ref_q0, dtype=torch.float32))
-    self.register_buffer("ref_alpha", torch.tensor(ref_alpha, dtype=torch.float32))
+    if ref_offset is not None:
+      self.register_buffer("ref_q0", torch.tensor(q0, dtype=torch.float32))
+      self.register_buffer("ref_alpha", torch.tensor(alpha, dtype=torch.float32))
     self.enc = mlp(goal_dim, enc_hidden, z_dim)
     self.dec = mlp(z_dim + base * hist + self.obs_err, dec_hidden, act_dim)
     with torch.no_grad():
@@ -212,6 +259,11 @@ class Policy(nn.Module):
       self.dec[-1].bias.zero_()
     self.obs_norm = RunningNorm(obs_dim)
     self.goal_norm = RunningNorm(goal_dim)
+    self.kp2q = None
+    if kp_hidden is not None:
+      self.kp2q = FrozenMLP(goal_dim, kp_hidden, act_dim)
+      self.register_buffer("kp_alpha", torch.tensor(alpha, dtype=torch.float32))
+    self.aux = nn.Linear(z_dim, kp_aux) if kp_aux else None
 
   def encode(self, goal: torch.Tensor) -> torch.Tensor:
     """Motion latent from the goal (reference only, independent of the state)."""
@@ -229,8 +281,12 @@ class Policy(nn.Module):
     if z is None:
       z = self.encode(goal)
     a = run_mlp(self.dec, torch.cat((z, o), -1))
-    q_ref = goal[..., self.ref_off : self.ref_off + self.act_dim]
-    return a + (q_ref - self.ref_q0) / self.ref_alpha
+    if self.ref_off is not None:
+      q_ref = goal[..., self.ref_off : self.ref_off + self.act_dim]
+      a = a + (q_ref - self.ref_q0) / self.ref_alpha
+    if self.kp2q is not None:
+      a = a + self.kp2q(goal) / self.kp_alpha
+    return a
 
 
 class Critic(nn.Module):

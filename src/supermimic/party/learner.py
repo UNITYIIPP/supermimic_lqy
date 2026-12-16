@@ -43,6 +43,21 @@ class PartyLearnerCfg:
   """Weight of the contact-matching / anti-slip reward term in imagination."""
   start_alloc: bool = True
   """Imagination starts re-weighted to the reset shares (needs the allocation)."""
+  # ---- reference interface
+  interface: Literal["joint", "sparse5"] = "joint"
+  """What the policy is told about the reference: ``joint`` = root motion and
+  joint positions / velocities per goal frame; ``sparse5`` = poses of the pelvis,
+  head, wrists and ankles per goal frame (no joint or velocity channel)."""
+  kp_skip: bool = True
+  """sparse5: reference-action skip on an estimated reference, a frozen MLP from
+  the goal to ``q_ref(f+1) - q0`` fit to the motion library before training."""
+  kp_hidden: tuple[int, ...] = (1024, 1024, 512)
+  """sparse5: hidden widths of that MLP."""
+  kp_steps: int = 20_000
+  """sparse5: Adam steps (batch 8192) of its fit."""
+  kp_aux: float = 1.0
+  """sparse5: weight of the auxiliary loss, a linear head on the motion latent
+  predicting the goal frames' joint positions (0: off)."""
   # ---- world model
   wm_hidden: tuple[int, ...] = (1024, 1024, 1024)
   wm_window: int = 8
@@ -212,6 +227,10 @@ class PartyLearner:
     networks.AMP_DTYPE = torch.bfloat16 if cfg.amp == "bf16" and on_gpu else None
     J = self.mdp.num_j
     self.J, self.K, self.Hh, self.HZ = J, cfg.goal_frames, cfg.hist, cfg.horizon
+    self.motion.set_interface(cfg.interface)
+    sparse5 = cfg.interface == "sparse5"
+    self.kp_skip = sparse5 and cfg.kp_skip
+    self.kp_aux = cfg.kp_aux if sparse5 else 0.0
     self.goal_dim = self.motion.goal_dim(self.K)
     self.alpha = alpha.to(device)  # Action units -> joint-setpoint radians.
 
@@ -220,12 +239,14 @@ class PartyLearner:
       self.mdp.obs_dim,
       self.goal_dim,
       J,
-      GOAL_Q_OFFSET,
+      None if sparse5 else GOAL_Q_OFFSET,
       core.default_q.tolist(),
       self.alpha.tolist(),
       hist=self.Hh,
       enc_hidden=cfg.enc_hidden,
       dec_hidden=cfg.dec_hidden,
+      kp_hidden=cfg.kp_hidden if self.kp_skip else None,
+      kp_aux=self.K * J if self.kp_aux > 0 else 0,
     ).to(device)
     self.critic = Critic(
       inv_dim(J) + self.mdp.critic_extra + self.goal_dim, cfg.critic_hidden
@@ -278,6 +299,7 @@ class PartyLearner:
     self.nonfinite = scalar(dtype=torch.long)  # Skipped non-finite policy updates.
     self.sil_diag = scalar(2)  # Share of starts with G > V, self-imitation loss.
     self.gc_diag = scalar(3)  # Relative squared error of grad V, cosine, target scale.
+    self.kp_diag = scalar(1)  # RMS error (rad) of the latent's joint prediction.
     self.wm_ema, self.wm_skip = scalar(), scalar()
     self.v_ema, self.v_skip, self.v_sat = scalar(), scalar(), scalar()
     self._cs: dict = {}  # The policy step's imagined windows, for the critic fit.
@@ -299,6 +321,57 @@ class PartyLearner:
     self.policy_update_g = Graphed(
       self.policy_update, lambda: self.pi_avg is None or self.ema_started
     )
+
+  # ------------------------------------------------------------------ sparse5
+  def fit_kp2q(self, seed: int = 0) -> None:
+    """sparse5: fit ``kp2q`` (goal -> ``q_ref(f+1) - q0``) on all library frames
+    but a held-out 5 %, and freeze it in the policy. A run that starts from a
+    checkpoint takes it from there instead."""
+    if not self.kp_skip:
+      return
+    cfg, motion, dev, K = self.cfg, self.motion, self.device, self.K
+    q0 = self.core.default_q
+    g = torch.Generator(device=dev).manual_seed(seed)
+    perm = torch.randperm(motion.num_frames, device=dev, generator=g)
+    n_val = motion.num_frames // 20
+    val, train = perm[:n_val], perm[n_val:]
+
+    def data(f):
+      return motion.goal(f, K), motion.q[motion.future_frames(f, K)[:, 0]] - q0
+
+    def draw(n: int):
+      return train[torch.randint(len(train), (n,), device=dev, generator=g)]
+
+    with torch.no_grad():
+      x0 = motion.goal(draw(65536), K)
+      mu, sd = x0.mean(0), x0.std(0).clamp(min=1e-3)
+    net = networks.mlp(self.goal_dim, cfg.kp_hidden, self.J).to(dev)
+    opt = torch.optim.Adam(net.parameters(), lr=1e-3)
+    t0 = time.time()
+    for step in range(cfg.kp_steps):
+      for group in opt.param_groups:
+        group["lr"] = 1e-3 * 0.5 * (1 + math.cos(math.pi * step / cfg.kp_steps))
+      with torch.no_grad():
+        x, y = data(draw(8192))
+      loss = ((net((x - mu) / sd) - y) ** 2).mean()
+      opt.zero_grad(set_to_none=True)
+      loss.backward()
+      opt.step()
+    with torch.no_grad():
+      se, se0 = torch.zeros(self.J, device=dev), torch.zeros(self.J, device=dev)
+      for s in range(0, len(val), 65536):
+        x, y = data(val[s : s + 65536])
+        se += ((net((x - mu) / sd) - y) ** 2).sum(0)
+        se0 += (y**2).sum(0)
+    rms = (se / max(len(val), 1)).sqrt()
+    rms0 = (se0 / max(len(val), 1)).sqrt()
+    print(
+      f"[INFO] kp2q fit in {time.time() - t0:.0f} s: held-out joint RMS "
+      f"{float(rms.mean()):.4f} rad (max {float(rms.max()):.4f}; default pose "
+      f"{float(rms0.mean()):.4f})",
+      flush=True,
+    )
+    self.pi.kp2q.load_from(net, mu, sd)  # The Polyak average starts from the policy.
 
   # ------------------------------------------------------------------ schedule
   def set_lr(self, lr: float, pi_mult: float) -> None:
@@ -625,6 +698,13 @@ class PartyLearner:
       l_sil = (wgt * (((As[0] - a_rec) * self.alpha) ** 2).mean(-1)).mean()
       loss = loss + cfg.sil * l_sil
       self.sil_diag[1].copy_(l_sil.detach())
+    if self.kp_aux > 0:
+      # The latent of the start frame predicts the goal frames' joint positions.
+      q_goal = self.motion.q[self.motion.future_frames(s["f"], self.K)]
+      q_hat = pi.aux(Z_all[0])
+      l_kp = ((q_hat - (q_goal - self.core.default_q).flatten(1)) ** 2).mean()
+      loss = loss + self.kp_aux * l_kp
+      self.kp_diag[0].copy_(l_kp.detach().sqrt())
     gc_on = cfg.v_gcons > 0
     if gc_on:
       for St in Ss[:-1]:

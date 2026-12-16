@@ -37,10 +37,14 @@ from supermimic.party.mdp import (
 )
 from supermimic.robots.control import restore_control
 from supermimic.robots.evt import EVT_CFG, TRACKED_BODIES
-from supermimic.runners.party_export import build_policy, export_party_policy
+from supermimic.runners.party_export import (
+  build_policy,
+  export_party_policy,
+  interface_of,
+)
 from supermimic.runners.party_runner import PartyRunnerCfg
 from supermimic.scripts.video_recorder import PlaybackVideoRecorder
-from supermimic.tasks.party_env_cfgs import party_core
+from supermimic.tasks.party_env_cfgs import configure_party, party_core
 from supermimic.utils.wandb_artifacts import download_model_dir
 
 PLAY_FLAGS = tuple(f for f in mjlab.TYRO_FLAGS if f is not tyro.conf.FlagConversionOff)
@@ -58,6 +62,10 @@ class PlayPartyConfig:
   """Comma-separated clip names to play (default: the first ``num_envs`` clips)."""
   num_envs: int = 1
   max_steps: int = 100_000
+  wrist_payload_left: float = 0.0
+  """Fixed additional left wrist mass in kg during playback."""
+  wrist_payload_right: float = 0.0
+  """Fixed additional right wrist mass in kg during playback."""
   obs_noise: bool = False
   """Training observation noise on the policy input."""
   seed: int = 0
@@ -84,13 +92,11 @@ def from_partymimic(ckpt: dict) -> dict:
   policy keeps the default pose and action scales it was trained with; the
   control gains are the task's current ones."""
   args = ckpt["args"]
-  if args.get("robot") != "evt" or args.get("interface", "joint") != "joint":
-    raise ValueError("only PartyMimic EVT checkpoints of the joint interface")
-  if (
-    args.get("obs_err") != "kp"
-    or not args.get("pi_ref_skip")
-    or args.get("ref_enc") != "mlp"
-  ):
+  interface = args.get("interface", "joint")
+  if args.get("robot") != "evt":
+    raise ValueError("only PartyMimic EVT checkpoints")
+  joint_layout = args.get("obs_err") == "kp" and args.get("pi_ref_skip")
+  if args.get("ref_enc") != "mlp" or (interface == "joint" and not joint_layout):
     raise ValueError("the PartyMimic checkpoint uses another policy layout")
 
   def widths(value: str) -> tuple[int, ...]:
@@ -98,12 +104,24 @@ def from_partymimic(ckpt: dict) -> dict:
 
   runner = asdict(PartyRunnerCfg())
   runner["mdp"]["std_scale"] = args["std_scale"]
+  for key in ("wrist_payload", "payload_p0", "wrist_kernel", "wrist_std_mult"):
+    if key in args:
+      runner["mdp"][key] = args[key]
   runner["learner"].update(
     hist=args["hist"],
     goal_frames=args["goal_frames"],
     enc_hidden=widths(args["enc_hidden"]),
     dec_hidden=widths(args["dec_hidden"]),
+    interface=interface,
+    kp_skip=bool(args.get("kp_skip")),
+    kp_hidden=widths(args.get("kp_hidden", "1024,1024,512")),
+    kp_aux=float(args.get("kp_aux") or 0.0),
   )
+  # The joint interface stores its action base in the policy; sparse5 only the
+  # action scales, and its default pose is the robot's (the same in both codes).
+  pi = ckpt["pi"]
+  default_q = pi["ref_q0"].tolist() if "ref_q0" in pi else None
+  scale = pi.get("ref_alpha", pi.get("kp_alpha"))
   return {
     "pi": ckpt["pi"],
     "iteration": ckpt.get("iteration"),
@@ -114,8 +132,10 @@ def from_partymimic(ckpt: dict) -> dict:
     "joint_names": [j.name for j in EVT_CFG.joints],
     "body_names": list(TRACKED_BODIES),
     "keypoints": list(PartyEnvParams().keypoints),
-    "default_joint_pos": ckpt["pi"]["ref_q0"].tolist(),
-    "action_scale": ckpt["pi"]["ref_alpha"].tolist(),
+    "default_joint_pos": default_q or [j.default_pos for j in EVT_CFG.joints],
+    "action_scale": (
+      scale.tolist() if scale is not None else [j.action_scale for j in EVT_CFG.joints]
+    ),
   }
 
 
@@ -171,13 +191,16 @@ def play(task_id: str, cfg: PlayPartyConfig) -> None:
   motion_cfg.motion_file = (
     [p.strip() for p in motion_file.split(",")] if "," in motion_file else motion_file
   )
-  motion_cfg.party = env_params(ckpt)
+  payload = (cfg.wrist_payload_left, cfg.wrist_payload_right)
+  configure_party(env_cfg, env_params(ckpt), fixed_payload=payload)
+  print(f"[INFO] Wrist payload (kg): left {payload[0]:g}, right {payload[1]:g}")
   env = RslRlVecEnvWrapper(ManagerBasedRlEnv(cfg=env_cfg, device=device))
   raw = env.unwrapped
   recorder = None
   try:
     core = party_core(raw)
     cmd, motion, mdp = core.cmd, core.motion, core.mdp
+    motion.set_interface(interface_of(ckpt))
     if cfg.clips:
       clip_ids = [motion.names.index(n.strip()) for n in cfg.clips.split(",")]
     else:
@@ -239,6 +262,7 @@ def play(task_id: str, cfg: PlayPartyConfig) -> None:
     active = torch.ones(n, dtype=torch.bool, device=device)
     fell = torch.zeros(n, dtype=torch.bool, device=device)
     steps = torch.zeros(n, device=device)
+    wrist_sum = torch.zeros(n, 2, device=device)
     sums = {
       k: torch.zeros(n, device=device)
       for k in ("reward", "reward_nominal", "e_body_pos", "e_body_ori", "e_root_pos")
@@ -270,6 +294,7 @@ def play(task_id: str, cfg: PlayPartyConfig) -> None:
         sums["e_body_pos"] += w * terms["e_body_pos"].sqrt()
         sums["e_body_ori"] += w * terms["e_body_ori"].sqrt()
         sums["e_root_pos"] += w * terms["e_root_pos"].sqrt()
+        wrist_sum += w[:, None] * terms["wrist_sq"].sqrt()
         fell |= active & out["term"]
         active &= ~out["done"]
         if recorder is not None:
@@ -283,9 +308,10 @@ def play(task_id: str, cfg: PlayPartyConfig) -> None:
           break
     length = (motion.clip_len[clip_ids] - 1).float()
     count = steps.clamp(min=1)
+    wrist_cm = 100 * wrist_sum / count[:, None]
     print(
       f"\n{'clip':<48} {'steps':>12} {'fell':>5} {'reward':>7} {'nominal':>8} "
-      f"{'body cm':>8} {'body deg':>9} {'root cm':>8}"
+      f"{'body cm':>8} {'body deg':>9} {'root cm':>8} {'L wrist cm':>10} {'R wrist cm':>10}"
     )
     for i in range(n):
       print(
@@ -295,14 +321,17 @@ def play(task_id: str, cfg: PlayPartyConfig) -> None:
         f"{float(sums['reward_nominal'][i] / count[i]) / MAX_STEP_REWARD:>8.3f} "
         f"{100 * float(sums['e_body_pos'][i] / count[i]):>8.2f} "
         f"{float(torch.rad2deg(sums['e_body_ori'][i] / count[i])):>9.2f} "
-        f"{100 * float(sums['e_root_pos'][i] / count[i]):>8.2f}"
+        f"{100 * float(sums['e_root_pos'][i] / count[i]):>8.2f} "
+        f"{float(wrist_cm[i, 0]):>10.2f} {float(wrist_cm[i, 1]):>10.2f}"
       )
     total = steps.sum().clamp(min=1)
     print(
       f"\n{n} clips: without a fall {float((~fell).float().mean()):.3f}, "
       f"reward {float(sums['reward'].sum() / total) / MAX_STEP_REWARD:.3f} "
       f"(nominal kernels {float(sums['reward_nominal'].sum() / total) / MAX_STEP_REWARD:.3f}), "
-      f"body position error {100 * float(sums['e_body_pos'].sum() / total):.2f} cm"
+      f"body position error {100 * float(sums['e_body_pos'].sum() / total):.2f} cm, "
+      f"wrists L/R {100 * float(wrist_sum[:, 0].sum() / total):.2f}/"
+      f"{100 * float(wrist_sum[:, 1].sum() / total):.2f} cm"
     )
   finally:
     try:

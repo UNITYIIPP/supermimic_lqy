@@ -23,6 +23,7 @@ from mjlab.managers import (
   RewardTermCfg,
   TerminationTermCfg,
 )
+from mjlab.managers.event_manager import requires_model_fields
 from mjlab.tasks.tracking.mdp.commands import MotionCommand, MotionCommandCfg
 
 from supermimic.party.core import PartyCore, PartyEnvParams
@@ -66,6 +67,47 @@ class PartyMotionCommandCfg(MotionCommandCfg):
 
 def party_core(env: ManagerBasedRlEnv, command_name: str = "motion") -> PartyCore:
   return cast(PartyMotionCommand, env.command_manager.get_term(command_name)).party
+
+
+@requires_model_fields("body_mass")
+def wrist_payload(
+  env: ManagerBasedRlEnv,
+  env_ids: torch.Tensor | None,
+  fixed: tuple[float, float] | None = None,
+) -> None:
+  """Add point masses at the wrist CoMs once, before the first reset."""
+  core = party_core(env)
+  robot, params = core.robot, core.params
+  ids = robot.indexing.body_ids[
+    [robot.body_names.index(name) for name in params.keypoints[1:3]]
+  ]
+  if fixed is None:
+    kg = torch.rand(env.num_envs, 2, device=env.device) * params.wrist_payload
+    kg *= torch.rand(env.num_envs, 1, device=env.device) >= params.payload_p0
+  else:
+    kg = torch.tensor(fixed, device=env.device)
+  env.sim.model.body_mass[:, ids] = env.sim.get_default_field("body_mass")[ids] + kg
+  if core.layout.payload is not None:
+    core.layout.payload.copy_(kg)
+
+
+def configure_party(
+  cfg: ManagerBasedRlEnvCfg,
+  params: PartyEnvParams,
+  fixed_payload: tuple[float, float] | None = None,
+) -> None:
+  """Register the startup event before mjlab expands per-environment fields."""
+  cast(PartyMotionCommandCfg, cfg.commands["motion"]).party = params
+  if params.wrist_payload < 0 or not 0 <= params.payload_p0 <= 1:
+    raise ValueError("wrist_payload must be nonnegative and payload_p0 in [0, 1]")
+  if params.wrist_kernel < 0 or params.wrist_std_mult <= 0:
+    raise ValueError("wrist_kernel must be nonnegative and wrist_std_mult positive")
+  if fixed_payload is not None and min(fixed_payload) < 0:
+    raise ValueError("wrist masses must be nonnegative")
+  if params.wrist_payload > 0 or (fixed_payload and any(fixed_payload)):
+    cfg.events["wrist_payload"] = EventTermCfg(
+      func=wrist_payload, mode="startup", params={"fixed": fixed_payload}
+    )
 
 
 def fall(env: ManagerBasedRlEnv, command_name: str = "motion") -> torch.Tensor:

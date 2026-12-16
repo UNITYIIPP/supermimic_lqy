@@ -36,6 +36,14 @@ class PartyEnvParams:
 
   std_scale: float = 0.45
   """Scale of the position and orientation reward kernel widths."""
+  wrist_payload: float = 2.0
+  """Maximum additional mass in kg per wrist, sampled once per environment."""
+  payload_p0: float = 0.25
+  """Probability that both wrists are unloaded."""
+  wrist_kernel: float = 0.5
+  """Weight of the additional wrist position reward."""
+  wrist_std_mult: float = 0.5
+  """Wrist kernel width relative to the scaled body position width."""
   gamma: tyro.conf.Suppress[float] = 0.99
   """Set from the learner's discount."""
   fail_reset: float = 0.3
@@ -74,9 +82,9 @@ class PartyEnvParams:
 
 
 class XiLayout:
-  """Sim context ``[friction, joint offset, CoM offset]`` and its normalization."""
+  """Sim context with optional left/right payloads, hidden from the actor."""
 
-  def __init__(self, env: ManagerBasedRlEnv):
+  def __init__(self, env: ManagerBasedRlEnv, wrist_payload: float = 0.0):
     self.env = env
     self._friction, self._com, self._bias = (
       FootFrictionSpec(),
@@ -94,11 +102,17 @@ class XiLayout:
     }
     self.dim = 4 + j
     device = env.device
-    self.center = torch.tensor([(lo + hi) / 2] + [0.0] * (j + 3), device=device)
-    self.scale = torch.tensor(
-      [max((hi - lo) / 2, 1e-6)] + [max(h, 1e-6) for h in half] + [0.05] * 3,
-      device=device,
-    )
+    center = [(lo + hi) / 2] + [0.0] * (j + 3)
+    scale = [max((hi - lo) / 2, 1e-6)] + [max(h, 1e-6) for h in half] + [0.05] * 3
+    self.payload = None
+    if wrist_payload > 0:
+      self.slices["payload"] = slice(self.dim, self.dim + 2)
+      self.dim += 2
+      center.extend([wrist_payload / 2] * 2)
+      scale.extend([wrist_payload / 2] * 2)
+      self.payload = torch.zeros(env.num_envs, 2, device=device)
+    self.center = torch.tensor(center, device=device)
+    self.scale = torch.tensor(scale, device=device)
     self._default_com: torch.Tensor | None = None
 
   def read(self) -> torch.Tensor:
@@ -107,14 +121,14 @@ class XiLayout:
     if self._default_com is None:
       self._default_com = env.sim.get_default_field("body_ipos")[self._com._body_id]
     n = env.num_envs
-    return torch.cat(
-      (
-        self._friction.read(env).expand(n, -1),
-        -self._bias.read(env),
-        (self._com.read(env) - self._default_com).expand(n, -1),
-      ),
-      -1,
-    )
+    parts = [
+      self._friction.read(env).expand(n, -1),
+      -self._bias.read(env),
+      (self._com.read(env) - self._default_com).expand(n, -1),
+    ]
+    if self.payload is not None:
+      parts.append(self.payload)
+    return torch.cat(parts, -1)
 
   def normalize(self, xi: torch.Tensor) -> torch.Tensor:
     return (xi - self.center) / self.scale
@@ -132,7 +146,7 @@ class PartyCore:
     self.joint_names = tuple(robot.joint_names)
     self.kin = Kinematics(model, self.joint_names, cmd.cfg.body_names, device)
     self.motion = PartyMotion(cmd.motion, self.kin, params.keypoints, device)
-    self.layout = XiLayout(env)
+    self.layout = XiLayout(env, params.wrist_payload)
     self.default_q = robot.data.default_joint_pos[0].clone()
     feet = [cmd.cfg.body_names.index(b) for b in params.feet]
     self.mdp = MDP(
@@ -142,7 +156,7 @@ class PartyCore:
       self.layout.dim,
       feet,
       params.contact_height,
-      RewardCfg().scaled(params.std_scale),
+      RewardCfg().scaled(params.std_scale, params.wrist_kernel, params.wrist_std_mult),
       params.noise,
     )
     self.motion.set_ref_contact(feet)
@@ -179,7 +193,8 @@ class PartyCore:
       self.sampler.alloc_last = params.alloc_last
     on_gpu = torch.device(device).type == "cuda"
     # FK and rotations are thousands of tiny kernels per control step otherwise.
-    self._reward = torch.compile(self.mdp.reward, disable=not on_gpu)
+    self.log_wrists = params.wrist_payload > 0 or params.wrist_kernel > 0
+    self._reward = torch.compile(self._sim_reward, disable=not on_gpu)
     self._termination = torch.compile(self.mdp.termination, disable=not on_gpu)
     idx = robot.indexing
     self._root_q, self._root_v = idx.free_joint_q_adr, idx.free_joint_v_adr
@@ -235,6 +250,16 @@ class PartyCore:
     return self.out
 
   # ------------------------------------------------------------------ environment terms
+  def _sim_reward(self, S, f, a, a_prev):
+    if not self.log_wrists:
+      return self.mdp.reward(S, f, a, a_prev), None
+    r, terms = self.mdp.reward(S, f, a, a_prev, terms=True)
+    sq = terms["wrist_sq"]
+    return r, torch.stack(
+      (sq.mean(-1).sqrt(), *sq.sqrt().unbind(-1), terms["wrist_rew"] / MAX_STEP_REWARD),
+      dim=-1,
+    )
+
   def fall(self) -> torch.Tensor:
     """Termination of the step just simulated, against the next reference frame.
     Also labels the transition with its reward. A simulator blow-up ends the
@@ -242,13 +267,13 @@ class PartyCore:
     S1, s1 = self.read_state()
     f1 = self.cmd.time_steps  # Not advanced yet: the frame this step tracked.
     actions = self.env.action_manager
-    r = self._reward(S1, f1, actions.action, actions.prev_action)
+    r, wrist = self._reward(S1, f1, actions.action, actions.prev_action)
     bad = (
       ~(torch.isfinite(s1).all(-1) & torch.isfinite(r))
       | (s1.abs() > 1e3).any(-1)
       | (r.abs() > 1e2)
     )
-    self._label = (s1, torch.where(bad, 0.0, r), bad)
+    self._label = (s1, torch.where(bad, 0.0, r), bad, wrist)
     return self._termination(S1, f1) | bad
 
   def clip_end(self) -> torch.Tensor:
@@ -267,7 +292,7 @@ class PartyCore:
       return  # A step that the runner did not start from a snapshot.
     env = self.env
     s, f, xi, a_prev, ep_step = self._pre
-    s1, r, bad = self._label
+    s1, r, bad, wrist = self._label
     term = env.termination_manager.terminated.clone()
     done = env.reset_buf.clone()
     self.out = {
@@ -283,6 +308,8 @@ class PartyCore:
       "ep_step": ep_step,
       "xi": xi,
     }
+    if wrist is not None:
+      self.out["wrist"] = torch.where(bad[:, None], 0.0, wrist)
     self.out.update(self.sampler.step(f, ep_step, r, term, done))
     if self.alloc is not None:
       self.alloc.observe(f, r, term)

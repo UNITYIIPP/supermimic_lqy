@@ -1,8 +1,9 @@
 """Analytic MDP heads shared by the simulator labels and the world-model rollouts:
 policy observation, reward, termination and critic features (PartyMimic layout).
 
-The sim context ``xi`` is ``[friction (1), joint offset (J), CoM offset (3)]``;
-the joint offset is the amount the true joint position exceeds the encoder
+The sim context ``xi`` is ``[friction (1), joint offset (J), CoM offset (3)]``
+with an optional pair of wrist payloads (kg) appended for the model and critic.
+The joint offset is the amount the true joint position exceeds the encoder
 reading (mjlab's ``encoder_bias`` with the opposite sign).
 """
 
@@ -26,6 +27,7 @@ from supermimic.party.rotations import (
   yaw_mat,
 )
 
+# PartyMimic keeps the base normalization even with the extra wrist reward.
 MAX_STEP_REWARD = (4 * 1.0 + 2 * 0.5) * CONTROL_DT
 
 
@@ -86,13 +88,17 @@ class RewardCfg:
   body_angvel_std: float = 3.14
   root_pos_std: float = 0.3
   root_ori_std: float = 0.4
+  w_wrist: float = 0.0
+  wrist_std: float = 0.05
   w_action_rate: float = -0.1
   w_joint_limit: float = -2.0
   soft_limit_factor: float = 0.9
   term_height: float = 0.25
   term_tilt: float = 0.8
 
-  def scaled(self, std_scale: float) -> RewardCfg:
+  def scaled(
+    self, std_scale: float, wrist_kernel: float = 0.0, wrist_std_mult: float = 0.5
+  ) -> RewardCfg:
     """Position and orientation kernel widths times ``std_scale``."""
     return RewardCfg(
       body_pos_std=self.body_pos_std * std_scale,
@@ -101,6 +107,8 @@ class RewardCfg:
       body_angvel_std=self.body_angvel_std,
       root_pos_std=self.root_pos_std * std_scale,
       root_ori_std=self.root_ori_std * std_scale,
+      w_wrist=wrist_kernel,
+      wrist_std=self.body_pos_std * std_scale * wrist_std_mult,
       w_action_rate=self.w_action_rate,
       w_joint_limit=self.w_joint_limit,
       soft_limit_factor=self.soft_limit_factor,
@@ -159,6 +167,7 @@ class MDP:
     self.critic_extra = self.num_j + len(kin.tracked_idx) * 3 + 3 + 6 + xi_dim
     self.obs_noise = (noise or NoiseCfg()).half_widths(self.num_j).to(default_q.device)
     self.feet = list(feet)
+    self.wrists = motion.kp[2:4]  # Pelvis, torso, left wrist, right wrist, ankles.
     self.contact_height = contact_height
 
   # ------------------------------------------------------------------ observation
@@ -222,7 +231,8 @@ class MDP:
     anchor = torch.cat((p[..., :2], rp[..., 2:3]), -1)
     ref_bp = anchor.unsqueeze(-2) + mv3(dR.unsqueeze(-3), mbp - rp.unsqueeze(-2))
     ref_bR = mm3(dR.unsqueeze(-3), mbR)
-    e_pos = ((ref_bp - bp) ** 2).sum(-1).mean(-1)
+    body_sq = ((ref_bp - bp) ** 2).sum(-1)
+    e_pos = body_sq.mean(-1)
     e_ori = rot_angle_sq(ref_bR, bR).mean(-1)
     e_lv = ((mbv - bv) ** 2).sum(-1).mean(-1)
     e_av = ((mbw - bw) ** 2).sum(-1).mean(-1)
@@ -236,6 +246,11 @@ class MDP:
       + 0.5 * torch.exp(-e_rp / c.root_pos_std**2)
       + 0.5 * torch.exp(-e_ro / c.root_ori_std**2)
     )
+    if c.w_wrist > 0 or terms:
+      wrist_sq = body_sq[..., self.wrists]
+      e_wr = wrist_sq.mean(-1)
+      r_wr = c.w_wrist * torch.exp(-e_wr / c.wrist_std**2)
+      r_track = r_track + r_wr
     r_rate = ((a - a_prev) ** 2).sum(-1)
     r_lim = (torch.relu(q - self.soft_hi) + torch.relu(self.soft_lo - q)).sum(-1)
     r = (r_track + c.w_action_rate * r_rate + c.w_joint_limit * r_lim) * CONTROL_DT
@@ -254,6 +269,8 @@ class MDP:
         "e_body_ori": e_ori,
         "e_root_pos": e_rp,
         "e_root_ori": e_ro,
+        "wrist_sq": wrist_sq,
+        "wrist_rew": r_wr * CONTROL_DT,
         "action_rate": r_rate,
         "joint_limit": r_lim,
       }
