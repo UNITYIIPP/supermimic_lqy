@@ -1,0 +1,301 @@
+motor_num: 31        # 电机数量
+# actions_size: 12     # action的大小
+# 外层控线程节拍：50 Hz（与策略推理节拍一致；动态 sleep 由
+# rl_control_node._wall_clock_align_control_period 处理，等效 MosaicAgent 的
+# `time_until_next_step = high_dt - (now - loop_start)` + sleep。
+dt: 0.02
+
+# 真机控线程 wall-clock：每圈睡到 loop_start + period（语义对齐 MosaicAgent: high_dt − (now − loop_start) + sleep）。
+# wall_clock_period_s: null 表示沿用上方 dt；超时仅在 sim=false 时打 "Time until next step is negative" warning。
+control_loop:
+  wall_clock_period_s: null
+  profiler:
+    enabled: true
+    window_size: 500
+    log_interval_s: 5.0
+    file:
+      enabled: true
+      path: "logs/control_profiler.log"
+  # 线程级 CPU 绑定：把 ROS spin/GMR 杂项和控制线程+ONNX 推理分开。
+  # 注意：需要 Linux 支持 os.sched_setaffinity；SCHED_FIFO 需要 sudo/CAP_SYS_NICE。
+  affinity:
+    enabled: true
+    spin_cpus: [0, 3]       # rclpy.spin 主线程：ROS callback / 日志等
+    spin_fifo_prio: null    # null 表示不改调度策略
+    control_cpus: [1, 2]    # _rl_control_loop 控制线程；ORT intra=1 时 ONNX 跟随这里
+    control_fifo_prio: 50
+
+sim: true # true:仿真模式 false:真机模式，一定要修改
+
+# 仅 xmigcs 真机模式自动启动，收到指定头显请求后才采集。
+# xmigcs_pico_vision 可单独测试视频，无需开启自动启动。
+pico_vision:
+  enabled: false
+  bind_ip: "10.11.200.116"  # 机器人网卡 IPv4
+  control_port: 13579
+  pico_ip: "10.11.186.188"  # PICO Wi-Fi IPv4，DHCP 变化时同步修改
+  ros_domain_id: 0          # 机器人相机所在域，null 时继承主程序的 ROS_DOMAIN_ID
+  topic: /ob_camera_head/color/image_raw
+  width: 1280               # 单眼原始宽高，双眼同图输出 2560x720
+  height: 720
+  fps: 30
+  bitrate: 4000000
+  threads: 2
+  cpus: []                  # 默认继承进程亲和性，可指定与控制线程错开的 CPU
+
+debug: false
+
+control_tool: keyboard # joystick, xbox, keyboard
+
+joystick:
+  long_press_thresholds:
+    c: 0.5
+
+  # press_counters: 标量为最小间隔（秒）；也可用 dict 同时设 max_interval，超过该间隔再按下且计数非零则先清零序列
+  # 例: c: { min_interval: 0.4, max_interval: 1.2 }
+  press_counters:
+    a:
+      min_interval: 0.4
+      max_interval: 0.5
+    b:
+      min_interval: 0.4
+      max_interval: 1.0
+    c:
+      min_interval: 0.025
+      max_interval: 0.6
+    d:
+      min_interval: 0.4
+      max_interval: 1.0
+
+  initial_height: 0.957
+  max_height: 0.991
+  min_height: 0.791
+  x_command_offset: 0.0
+  y_command_offset: 0.0
+  yaw_command_offset: 0.0
+  max_x_plus_speed: 2.2
+  max_x_minus_speed: 0.5
+  max_y_speed: 0.5
+  max_yaw_speed: 0.8
+  # 状态速度配置
+  state_speed_limits:
+    SWR:
+      max_x_plus: 1.1
+      max_x_minus: 0.5
+      max_y: 0.5
+      max_yaw: 1.2
+      x_command_offset: 0.0
+      y_command_offset: 0.0
+      yaw_command_offset: 0.0
+    # START:
+    #   max_x_plus: 1.0
+    #   max_x_minus: 0.5
+    #   max_y: 0.5
+    #   max_yaw: 1.0
+    #   x_command_offset: 0.0
+    #   y_command_offset: 0.0
+    #   yaw_command_offset: 0.0
+
+keyboard:
+  initial_height: 0.90
+  forward_command_offset: 0.0
+  lateral_command_offset: 0.0
+  rotation_command_offset: 0
+  height_step: 0.05
+  max_forward_speed: 1.1
+  min_x_speed: -0.5  # 后退速度指令下限（m/s）
+  max_lateral_speed: 0.5
+  max_rotation_speed: 1.2
+
+xbox:
+  # 其他配置参数
+  initial_height: 0.89
+  forward_command_offset: 0.0
+  lateral_command_offset: 0.0
+  rotation_command_offset: 0.0
+  height_step: 0.05
+
+states:
+  STOP: 0
+  STANDZERO: 1
+  DAMPING: 4
+  # BEYONDZERO: 6
+  SWR: 12
+  TELEOP_YIBO: 24
+  SUPERMIMIC: 28
+  SUPERMIMIC_WBC: 29
+  WBC_DOU: 30
+
+init_state: STOP
+transitions:
+  gotoSTART:
+    - {from: WBC_DOU, to: SWR}
+    - {from: STANDZERO, to: SWR}
+    - {from: SWR, to: SWR}
+    - {from: TELEOP_YIBO, to: SWR}
+    - {from: SUPERMIMIC, to: SWR}
+    - {from: SUPERMIMIC_WBC, to: SWR}
+
+  gotoSTOP: # 进入停止状态, 所有状态都可以进入停止状态，自动注册切换到STOP状态，无需在配置文件中添加
+    - {from: STOP, to: STOP}
+    # - {from: ZERO, to: STOP}
+    - {from: DAMPING, to: STOP}
+    - {from: SWR, to: STOP}
+    - {from: RESHEN1, to: STOP}
+    - {from: RESHEN2, to: STOP}
+    - {from: RESHEN3, to: STOP}
+    - {from: RESHEN4, to: STOP}
+    - {from: RESHEN5, to: STOP}
+    - {from: RESHEN6, to: STOP}
+    - {from: RESHEN7, to: STOP}
+    - {from: GETUP, to: STOP}
+    - {from: TELEOP_YIBO, to: STOP}
+
+  gotoZERO:
+    - {from: WBC_DOU, to: STANDZERO}
+    - {from: SUPERMIMIC, to: STANDZERO}
+    - {from: SUPERMIMIC_WBC, to: STANDZERO}
+    # - {from: ZERO, to: ZERO}
+    # - {from: STOP, to: ZERO}
+    - {from: STOP, to: STANDZERO}
+    # - {from: STOP, to: SITDOWNZERO}
+    - {from: STANDZERO, to: STANDZERO}
+
+  gotoDAMPING: # 进入阻尼状态, 所有状态都可以进入阻尼状态，自动注册切换到DAMPING状态，无需在配置文件中添加
+    - {from: DAMPING, to: DAMPING}
+    - {from: STOP, to: DAMPING}
+
+  gotoMLP:  # Keyboard m / 云卓 B
+    - {from: STANDZERO, to: SWR}
+    - {from: SUPERMIMIC_WBC, to: SWR}
+
+  gotoTELEOP_YIBO:
+    - {from: TELEOP_YIBO, to: TELEOP_YIBO}
+    # 仿真离线轨迹调试：z 进入 STANDZERO 后可直接按 u 进入 TELEOP_YIBO。
+    - {from: STANDZERO, to: TELEOP_YIBO}
+    - {from: SWR, to: TELEOP_YIBO}
+
+  gotoSUPERMIMIC:
+    - {from: STANDZERO, to: SUPERMIMIC}
+    - {from: SWR, to: SUPERMIMIC}
+    - {from: SUPERMIMIC, to: SUPERMIMIC}
+
+  gotoWBC_DOU:
+    - {from: STANDZERO, to: WBC_DOU}
+    - {from: SWR, to: WBC_DOU}
+    - {from: WBC_DOU, to: WBC_DOU}
+
+  gotoSUPERMIMIC_WBC:
+    - {from: STANDZERO, to: SUPERMIMIC_WBC}
+    - {from: SWR, to: SUPERMIMIC_WBC}
+    - {from: SUPERMIMIC_WBC, to: SUPERMIMIC_WBC}
+
+robot_interface:
+  clip_actions: false
+  head_control_status: ["STANDZERO", "SUPERMIMIC_WBC"] # WBC 还须显式启用跟随并收到有效双轴反馈
+  head_target_topic: /pico/head_target
+  # 仅旧 ros2 驱动使用。确认实际话题后填入 {command_topic: ..., status_topic: ...}。
+  # ros2_bridge 直接使用 /head/cmd 和 /robot_state，保持此处为空。
+  bodyctrl_head: {}
+  waist_control_status: ["STANDZERO", "STOP", "DAMPING", "SWR", "TELEOP_YIBO", "SUPERMIMIC", "SUPERMIMIC_WBC", "WBC_DOU"] # 这些状态允许发送腰部控制命令
+  legs_control_status: [] #空代表都允许控制，仅腿部是这个逻辑
+  arms_control_status: ["STANDZERO", "STOP", "DAMPING", "SWR", "TELEOP_YIBO", "SUPERMIMIC", "SUPERMIMIC_WBC", "WBC_DOU"] # 这些状态允许发送手臂控制命令
+  left_arm_only_status: []
+  right_arm_only_status: []
+  dynamic_inter_status: [] # 需要根据双臂位置计算力矩进行动力学插值
+  imu_ypr_offset: [0.0, 0.0, 0.0] # 角度偏移，单位：度
+  zero_pos: [
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+        0.0, 0.0, 0.0,
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+        0.0, 0.0
+      ]
+  # 电流转力矩系数
+  # ct_scale: [
+  #           2.1, 2.1, 3.207, 2.673, 2.6, 2.6,
+  #           2.1, 2.1, 3.207, 2.673, 2.6, 2.6,
+  #           3.207, 3.207, 3.207,
+  #           3.207, 2.28, 5.89, 5.89, 3.35, 2.3, 2.3,
+  #           3.207, 2.28, 5.89, 5.89, 3.35, 2.3, 2.3
+  #     ]
+  ct_scale_sim: [
+            1.0, 1.0, 1.0, 1.0, 1.0, 1.0,
+            1.0, 1.0, 1.0, 1.0, 1.0, 1.0,
+            1.0, 1.0, 1.0,
+            1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0,
+            1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0,
+            1.0, 1.0,
+      ]
+  ct_scale_real: [
+            2.1, 2.1, 2.44, 3.26, 2.6, 2.6,
+            2.1, 2.1, 2.44, 3.26, 2.6, 2.6,
+            3.2, 2.44, 2.44,
+            2.1, 2.35, 1.4, 2.35, 1.4, 1.4, 1.4,
+            2.1, 2.35, 1.4, 2.35, 1.4, 1.4, 1.4,
+      ]
+  disable_joints: false
+
+  # 关节限位配置
+  joint_limits:
+    # 腿部关节
+    l_hip_pitch:     {min: -3.14, max: 3.14}   # -180° to 180°
+    l_hip_roll:      {min: -0.47, max: 2.62}   # -27° to 150°
+    l_hip_yaw:       {min: -1.57, max: 4.54}   # -90° to 260°
+    l_knee:          {min: -0.09, max: 2.53}   # -5° to 145°
+    l_ankle_pitch:   {min: -1.22, max: 0.52}   # -70° to 30°
+    l_ankle_roll:    {min: -0.52, max: 0.52}   # -30° to 30°
+
+    r_hip_pitch:     {min: -3.14, max: 3.14}   # -180° to 180°
+    r_hip_roll:      {min: -0.47, max: 2.62}   # -27° to 150°
+    r_hip_yaw:       {min: -1.57, max: 4.54}   # -90° to 260°
+    r_knee:          {min: -0.09, max: 2.53}   # -5° to 145°
+    r_ankle_pitch:   {min: -1.22, max: 0.52}   # -70° to 30°
+    r_ankle_roll:    {min: -0.52, max: 0.52}   # -30° to 30°
+
+    # 腰部关节
+    waist_yaw:       {min: -2.97, max: 3.14}   # -170° to 180°
+    waist_roll:      {min: -0.52, max: 0.52}   # -30° to 30°
+    waist_pitch:     {min: -0.52, max: 1.05}   # -30° to 60°
+
+    # 左臂关节
+    l_shoulder_pitch: {min: -2.97, max: 2.97}  # -170° to 170°
+    l_shoulder_roll:  {min: -0.26, max: 3.40}  # -15° to 195°
+    l_shoulder_yaw:   {min: -2.97, max: 2.97}  # -170° to 170°
+    l_elbow:          {min: -2.62 , max: 0.26}  # -150° to 15°
+    l_wrist_yaw:      {min: -2.97, max: 2.97}  # -170° to 170°
+    l_wrist_pitch:    {min: -1.31, max: 1.40}  # -75° to 80°
+    l_wrist_roll:     {min: -1.05, max: 0.79}  # -60° to 45°
+
+    # 右臂关节
+    r_shoulder_pitch: {min: -2.97, max: 2.97}  # -170° to 170°
+    r_shoulder_roll:  {min: -3.40, max: 0.26}  # -195° to 15°
+    r_shoulder_yaw:   {min: -2.97, max: 2.97}  # -170° to 170°
+    r_elbow:          {min: -2.62, max: 0.26}  # -150° to 15°
+    r_wrist_yaw:      {min: -2.97, max: 2.97}  # -170° to 170°
+    r_wrist_pitch:    {min: -1.31, max: 1.40}  # -75° to 80°
+    r_wrist_roll:     {min: -0.79, max: 1.05}  # -45° to 60°
+
+  # 过渡时间配置
+  trans_time:
+    # 1. 全局默认时间（优先级最低）
+    default_time: 1
+    # 2. 各状态的配置
+    state_trans_time:
+      SWR:
+        default_trans_time: 0.5
+
+  # 脚踝并联关节Kp,Kd
+  ankle_kp_p: [15.0, 15.0, 15.0, 15.0] # ankle_pitch_left, ankle_roll_left, ankle_pitch_right, ankle_roll_right
+  ankle_kd_p: [1.25, 1.25, 1.25, 1.25]
+  # 通讯方式
+  comm_mode: "ros2" # lpc, shm_rpc, tcp_rpc, ros2, ros2_bridge (新接口消息格式)
+  # 可选：把 /gmr_info 接收解析放到独立 Python 子进程，再通过 shared memory
+  # 给控制进程读取最新帧，减少 ROS callback/GIL 对 50Hz 控制线程的影响。
+  gmr_shared_receiver:
+    enabled: true
+    gmr_topic: "/gmr_info"
+    cpu_ids: [3]
+    fifo_prio: 40
+    startup_timeout_s: 5.0

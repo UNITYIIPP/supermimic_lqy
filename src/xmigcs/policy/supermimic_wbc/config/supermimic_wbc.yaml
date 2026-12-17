@@ -1,0 +1,76 @@
+# Absolute paths are supported. Relative paths resolve from the supermimic_wbc package directory.
+# Select the input interface and point both paths to the matching export.
+sparse5: false
+# model_path: model/sparse5/ckpt_320000_sparse5_1213.onnx
+# policy_config: model/sparse5/ckpt_320000_sparse5_1213.yaml
+
+model_path: model/policySuper_party1209.onnx
+policy_config: model/policySuper_party1209.yaml
+# npz plays a local clip; gmr tracks the shared /gmr_info stream.
+ref_source: npz
+# Used only for npz.
+# motion_path: motion/walk1_subject1.npz
+motion_path: /home/mig/dou/supermimic_vibed/data/evt_seed_lafan_train_flat_v1_grounded.npz
+motion_clip: walk1_subject1
+
+# /gmr_info publisher joint order, not motor or SUPERMIMIC_WBC ONNX order.
+gmr_joint_names:
+  - hip_pitch_l_joint
+  - hip_pitch_r_joint
+  - waist_yaw_joint
+  - hip_roll_l_joint
+  - hip_roll_r_joint
+  - waist_roll_joint
+  - hip_yaw_l_joint
+  - hip_yaw_r_joint
+  - waist_pitch_joint
+  - knee_pitch_l_joint
+  - knee_pitch_r_joint
+  - shoulder_pitch_l_joint
+  - shoulder_pitch_r_joint
+  - ankle_pitch_l_joint
+  - ankle_pitch_r_joint
+  - shoulder_roll_l_joint
+  - shoulder_roll_r_joint
+  - ankle_roll_l_joint
+  - ankle_roll_r_joint
+  - shoulder_yaw_l_joint
+  - shoulder_yaw_r_joint
+  - elbow_pitch_l_joint
+  - elbow_pitch_r_joint
+  - elbow_yaw_l_joint
+  - elbow_yaw_r_joint
+  - wrist_pitch_l_joint
+  - wrist_pitch_r_joint
+  - wrist_roll_l_joint
+  - wrist_roll_r_joint
+gmr_gap_reset_s: 0.1
+warn_throttle_sec: 2.0
+
+dt: 0.02
+control:
+  decimation: 1                # dt * decimation must equal export control_dt (0.02 s)
+  start_frame: 0               # NPZ only
+  warm_start_time: 0.0          # Optional interpolation to the initial reference pose
+  align_reference_heading: true
+  imu_frame: pelvis            # Use imu_waist_link only for untransformed raw sensor data
+
+# PICO 头部独立位置参考。仅在 ref_source: gmr 且收到双轴反馈时生效。
+# 数组顺序 [pitch, yaw]，角度 rad，速度 rad/s。增益初值沿用 STANDZERO，实机前核实。
+head_tracking:
+  enabled: false
+  timeout_s: 0.15
+  lower: [-0.35, -0.52]
+  upper: [0.17, 0.52]
+  direction: [1, 1]
+  max_speed: [0.5, 0.7]
+  kp: [20.0, 20.0]
+  kd: [1.0, 1.0]
+
+fixed_joints:
+  - {name: head_pitch_joint, target_pos: 0.0, kp: 0.0, kd: 0.0}
+  - {name: head_yaw_joint, target_pos: 0.0, kp: 0.0, kd: 0.0}
+
+recording:
+  enabled: true
+  output_dir: logs/supermimic_wbc   # Relative to the launch working directory; overwritten on entry

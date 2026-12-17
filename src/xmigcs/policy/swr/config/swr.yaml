@@ -1,0 +1,6 @@
+model_path: 20261216_101926_40000.onnx
+dt: 0.02  # 训练策略周期（秒）
+control:
+  decimation: 1
+  distal_arm_kp: 20.0
+  distal_arm_kd: 1.4

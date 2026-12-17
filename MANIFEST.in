@@ -1,0 +1,8 @@
+include README.md XLOG_USAGE.md DEPLOY_WBC.md asset-audit.json pyproject.toml setup.py requirements.txt uv.lock
+include deploy.bash install*.sh startup*.sh
+recursive-include vendor_packages *.whl *.deb *.tar.gz SHA256SUMS
+recursive-include scripts *.py *.bash
+recursive-include src *.yaml *.yml *.json *.onnx *.npz *.urdf *.ipynb *.md *.db3
+prune build
+prune dist
+global-exclude *.pyc *.pyo *.so

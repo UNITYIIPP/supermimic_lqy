@@ -1,0 +1,96 @@
+{
+  "kept": {
+    "wbc_dou/model/policy_motion_51.onnx": ["wbc_dou/config/wbc_dou.yaml; paired policy_motion_51.json"],
+    "wbc_dou/motion/walk1_subject1.npz": ["wbc_dou/config/wbc_dou.yaml: state-local 50 Hz clip"],
+    "supermimic/model/policy_motion36W.onnx": [
+      "supermimic/config/supermimic.yaml; paired policy_motion36W.json"
+    ],
+    "supermimic/motion/walk1_subject1.npz": [
+      "supermimic/config/supermimic.yaml: source supermimic_lqy/motion_50hz clip"
+    ],
+    "supermimic_wbc/model/ckpt_320000_1125_32W.onnx": [
+      "supermimic_wbc/config/supermimic_wbc.yaml; paired ckpt_320000_1125_32W.yaml"
+    ],
+    "supermimic_wbc/motion/walk1_subject1.npz": [
+      "supermimic_wbc/config/supermimic_wbc.yaml: compact reference clip"
+    ],
+    "swr/model/policy_walkrunmoe_05103_10000.onnx": [
+      "swr/config/swr.yaml: policy_walkrunmoe_05103_10000.onnx"
+    ],
+    "teleop_yibo/model/GMT_0_0523.onnx": [
+      "startup_teleop_yibo_sim.sh"
+    ],
+    "teleop_yibo/model/model_single/policy_2026-09-09_22-11-31_model_17000.onnx": [
+      "teleop_yibo/config/teleop_yibo.yaml: model_single/policy_2026-09-09_22-11-31_model_17000.onnx"
+    ],
+    "teleop_yibo/motion_50hz/walk_forward_amateur_001__A001.npz": [
+      "teleop_yibo/config/teleop_yibo.yaml: byte-identical local copy of /home/mig/universal_control/DEX_MOSAIC/npz_data/50hz/210531/walk_forward_amateur_001__A001.npz"
+    ],
+    "whole_body_control/model/uc_polocy.onnx": [
+      "whole_body_control/config/whole_body_control.yaml: ../model/uc_polocy.onnx"
+    ],
+    "whole_body_control/motion_data/smoke_turn_jog_ff_270_start_R_001__A552.npz": [
+      "whole_body_control/config/whole_body_control.yaml: ../motion_data/smoke_turn_jog_ff_270_start_R_001__A552.npz"
+    ]
+  },
+  "removed": [
+    "stand/model/policy_2025-12-31_10-29-01_515000_pd.onnx",
+    "fan/model/fan_side_11.onnx",
+    "hbwalk/model/2026-01-14_16-05-44_resume_supervise_pitch_25Nm_add_feet_align_m2_model_41250.onnx",
+    "hbwalk/model/20260305_174938_rotate_fix_enable_small_cmds.onnx",
+    "hbwalk/model/dex_evt_20251215_171036_gait0d9_sym5_model_10000.onnx",
+    "hbwalk/model/evt_20251216_162748_gait0d9_sym5_estimator_train_model_2800.onnx",
+    "hbwalk/model/evt_20251223_170851_gait0d9_amp_baseline_s0d16_h0d954_rough_resume_model_11200.onnx",
+    "hbwalk/model/policy_14.onnx",
+    "lingdao/model/360_dance_0509-001dex_evt2_29.npz",
+    "lingdao/model/LINGDAOFENGCHE_0522.onnx",
+    "lingdao/model/dex_evt_lafan1_walk1_subject1.npz",
+    "teleop_yibo_3/model/dex_evt_lafan1_walk1_subject1.npz",
+    "teleop_yibo_3/model/zongzi_57000_v1.onnx",
+    "sw/model/20260316_003359_42000.onnx",
+    "hbwalk/model/20260123_221205_flat_large_plus_pitch_torque_feet_height_penalty.onnx",
+    "hbwalk/model/20260210_174244_fix_ang_z_track.onnx",
+    "hbwalk/model/20260211_011804_amp_coef_0d026.onnx",
+    "lingdao/model/0330_YYW.onnx",
+    "lingdao/model/0517_lingdao.onnx",
+    "lingdao/model/0519_LINGDAO.onnx",
+    "lingdao/model/0520_LINGDAODR.onnx",
+    "lingdao/model/0520_WENWENDR.onnx",
+    "lingdao/model/0521_OLDPARANEWDR.onnx",
+    "lingdao/model/0521_OLDPARAOLDDR.onnx",
+    "lingdao/model/GMT_0.onnx",
+    "lingdao/model/LINGDAO_0518.onnx",
+    "lingdao/model/YYW_0409_1.onnx",
+    "lingdao/model/YYW_0409_2.onnx",
+    "lingdao/model/niukua_evt1216.onnx",
+    "swr/model/20260309_213958_30000.onnx",
+    "swr/model/20260316_003359_42000.onnx",
+    "swr/model/20260401_190847_65000.onnx",
+    "teleop_yibo/model/2026-06-09_23-49-40_GMT_Sonic_Dual6KPOnline_DenseActor_SparseAlign_SmoothL1Velocity_from_dense_ckpt.onnx",
+    "teleop_yibo/model/360_dance_0509-001dex_evt2_29.npz",
+    "teleop_yibo/model/GMT_1_SCRATCH.onnx",
+    "teleop_yibo/model/dex_evt_lafan1_walk1_subject1.npz",
+    "teleop_yibo/model/model_single/policy_2026-09-03_20-31-47_model_27000.onnx",
+    "teleop_yibo/model/model_single/policy_2026-09-04_11-43-18_model_45000.onnx",
+    "teleop_yibo/model/model_single/policy_2026-09-07_14-05-05_model_3000.onnx",
+    "teleop_yibo/model/model_single/policy_2026-09-09_19-31-45_model_27000.onnx",
+    "teleop_yibo/model/model_single/policy_2026-09-09_19-31-45_model_3000.onnx",
+    "teleop_yibo/model/model_single/policy_2026-09-10_14-46-05_model_29000.onnx",
+    "teleop_yibo/model/model_single/policy_2026-09-10_14-46-05_model_38000.onnx",
+    "teleop_yibo/model/model_single/policy_2026-09-10_14-47-13_model_43000.onnx",
+    "teleop_yibo/model/policy47500_50hz.onnx",
+    "teleop_yibo/model/policy_2026-08-28_11-53-32_model_104000.onnx",
+    "teleop_yibo/model/policy_2026-09-01_09-49-15_model_104000.onnx",
+    "teleop_yibo/model/policy_2026-09-09_16-22-52_model_246000.onnx",
+    "teleop_yibo/motion_50hz/jump_and_land_heavy_001__A001.npz",
+    "teleop_yibo/motion_50hz/jump_and_land_light_003__A001.npz",
+    "teleop_yibo/motion_50hz/walk_forward_hips_amplified_002__A001.npz",
+    "teleop_yibo_3/model/sparse_actor_model_18000.onnx",
+    "whole_body_control/motion_data/grab_walk_ff_180_001__A548.npz",
+    "whole_body_control/motion_data/idle_turn_045_R_long_001__A549.npz",
+    "whole_body_control/motion_data/injured_torso_grab_walk_ff_180_001__A552.npz",
+    "whole_body_control/motion_data/neutral_dancecard_go_turn_jog_001__A534.npz",
+    "whole_body_control/motion_data/smoke_walk_ff_180_start_R_001__A552.npz"
+  ],
+  "missing": []
+}

@@ -1,0 +1,94 @@
+# New supermimic_dis causal export and its matching JSON live in model/.
+# The embedded policy_contract supplies history shapes and trained control parameters.
+# Existing actor exports use a matching .json; legacy models use embedded metadata.
+model_path: "policy_motion_dis_1206.onnx"
+# npz: replay a file; gmr: track the existing /gmr_info stream (no motion file).
+ref_source: npz
+# Used only for npz; relative to this state's motion/ directory.
+# motion_path: "walk1_subject1.npz"
+motion_path: "../../supermimic_wbc/motion/walk1_subject1.npz"
+# auto: causal_history for new causal exports, current_ref for actor exports,
+# reference_relative for legacy models. Explicit mismatches are rejected.
+goal_encoding: auto
+# For a multi-clip compact library, set motion_clip to the desired clip name.
+
+# Live reference settings. This is /gmr_info publisher order, not ONNX or motor order.
+gmr_joint_names:
+  - hip_pitch_l_joint
+  - hip_pitch_r_joint
+  - waist_yaw_joint
+  - hip_roll_l_joint
+  - hip_roll_r_joint
+  - waist_roll_joint
+  - hip_yaw_l_joint
+  - hip_yaw_r_joint
+  - waist_pitch_joint
+  - knee_pitch_l_joint
+  - knee_pitch_r_joint
+  - shoulder_pitch_l_joint
+  - shoulder_pitch_r_joint
+  - ankle_pitch_l_joint
+  - ankle_pitch_r_joint
+  - shoulder_roll_l_joint
+  - shoulder_roll_r_joint
+  - ankle_roll_l_joint
+  - ankle_roll_r_joint
+  - shoulder_yaw_l_joint
+  - shoulder_yaw_r_joint
+  - elbow_pitch_l_joint
+  - elbow_pitch_r_joint
+  - elbow_yaw_l_joint
+  - elbow_yaw_r_joint
+  - wrist_pitch_l_joint
+  - wrist_pitch_r_joint
+  - wrist_roll_l_joint
+  - wrist_roll_r_joint
+gmr_gap_reset_s: 0.1
+warn_on_missing_ref: true
+warn_throttle_sec: 2.0
+
+recording:
+  enabled: true
+  # Relative to the directory where xmigcs is started; each V-state entry overwrites
+  # the CSV for the selected model and motion clip (or live GMR).
+  output_dir: "logs/supermimic"
+
+motor_num: 31
+actions_size: 29
+# FSM run() period; independent of the simulator's physics integration step.
+# Keep dt * control.decimation = 0.02 s (50 Hz policy/reference/history).
+dt: 0.02
+
+control:
+  decimation: 1  # One policy step per 20 ms control tick.
+  # Pose interpolation on entry toward the first reference pose, before inference.
+  # For comparison from an already initialized reference state, use 0.0.
+  warm_start_time: 0.0
+  start_frame: 0  # NPZ only.
+  align_reference_heading: true
+  # Existing RobotData treats IMU RPY and gyro as pelvis-frame data.
+  # Set to imu_waist_link if the device supplies raw sensor-frame values.
+  imu_frame: pelvis
+
+normalization:
+  # The policy's trained normalizers are inside the ONNX graph.
+  clip_scales:
+    clip_observations: .inf
+    clip_actions: .inf
+  obs_scales:
+    lin_vel: 1.0
+    ang_vel: 1.0
+    dof_pos: 1.0
+    dof_vel: 1.0
+
+size:
+  # Initial placeholders only; actual dimensions are read from the ONNX graph.
+  # The new proprio/causal policy uses history [1,5,93], goal_history [1,5,64].
+  num_hist: 5
+  observations_size: 93
+
+# Policy joint order, defaults, action scales and PD gains come from the selected
+# model's metadata. The actor also supplies residual gains and reference masks.
+fixed_joints:
+  - {name: head_pitch_joint, target_pos: 0.0, kp: 0.0, kd: 0.0}
+  - {name: head_yaw_joint, target_pos: 0.0, kp: 0.0, kd: 0.0}

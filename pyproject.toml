@@ -1,0 +1,53 @@
+[tool.uv]
+index-url = "https://pypi.tuna.tsinghua.edu.cn/simple"
+
+[build-system]
+requires = ["setuptools>=61.0", "wheel", "Cython>=0.29", "numpy"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "xmigcs-wbc"
+version = "26.5.2"
+description = "Add your description here"
+readme = "README.md"
+# Match the Humble (3.10) or Jazzy (3.12) system interpreter.
+requires-python = ">=3.10, <3.13"
+dependencies = [
+    "av==14.2.0",
+    "numpy==1.26.4",
+    "pin==2.7.0",
+    "onnx==1.20.1",
+    "onnxruntime==1.23.2; python_version < '3.11'",
+    "onnxruntime==1.24.2; python_version >= '3.11'",
+    "pandas==2.3.3",
+    "pyyaml==6.0.3",
+    "scipy==1.14.1",
+    "transforms3d==0.4.2",
+    "pyzmq>=26.0.0",
+]
+
+# 明确指定包含哪些文件
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+"xmigcs" = [
+    "**/*.yaml",
+    "**/*.yml",
+    "**/*.json",
+    "**/*.onnx",
+    "**/*.npz",
+    "**/*.ipynb",
+    "**/*.so",
+    "**/__init__.py",
+    "**/*.urdf",
+]
+
+# 排除 .py 文件
+[tool.setuptools.exclude-package-data]
+"xmigcs" = ["**/*.py"]
+
+[project.scripts]
+xmigcs = "xmigcs.rl_control_node:main"
+xmigcs_sim = "xmigcs.rl_control_node_sim:main"
+xmigcs_pico_vision = "xmigcs.vision.process:main"

@@ -1,0 +1,119 @@
+policy_path: "../model/uc_polocy.onnx"
+motion_path: "../motion_data/smoke_turn_jog_ff_270_start_R_001__A552.npz"
+
+robot: "dex29"
+motor_num: 29
+physical_dt: 0.01
+decimation: 1
+
+history_order: "oldest_first"
+history_layout: "term_major"
+motion_stride: 1
+loop_motion: false
+start_frame: 0
+auto_align_start_frame: false
+start_frame_search_stride: 1
+start_frame_alignment_joints:
+  - hip_pitch_l_joint
+  - hip_roll_l_joint
+  - hip_yaw_l_joint
+  - knee_pitch_l_joint
+  - ankle_pitch_l_joint
+  - ankle_roll_l_joint
+  - hip_pitch_r_joint
+  - hip_roll_r_joint
+  - hip_yaw_r_joint
+  - knee_pitch_r_joint
+  - ankle_pitch_r_joint
+  - ankle_roll_r_joint
+  - waist_yaw_joint
+  - waist_roll_joint
+  - waist_pitch_joint
+
+anchor_body_name: "waist_pitch_link"
+imu_body_name: "pelvis"
+anchor_orientation_source: "imu_waist"
+angvel_frame: "world"
+
+warm_start_time: 0.5
+torque_ramp_time: 0.5
+command_mode: "low_level_pd"
+feedforward_torque_scale: 0.0
+max_target_delta_per_step: 0.0
+warn_dq_abs: 5.0
+warn_tau_abs: 250.0
+action_clip: 100.0
+obs_clip: 10000.0
+target_clip: 100.0
+torque_clip: 1000000.0
+inference_error_limit: 10
+debug_interval: 50
+print_inference_hz: false
+
+joint_torque_limits:
+  hip_pitch_l_joint: 200.0
+  hip_pitch_r_joint: 200.0
+  waist_yaw_joint: 91.0
+  hip_roll_l_joint: 200.0
+  hip_roll_r_joint: 200.0
+  waist_roll_joint: 91.0
+  hip_yaw_l_joint: 142.0
+  hip_yaw_r_joint: 142.0
+  waist_pitch_joint: 91.0
+  knee_pitch_l_joint: 330.0
+  knee_pitch_r_joint: 330.0
+  shoulder_pitch_l_joint: 90.0
+  shoulder_pitch_r_joint: 90.0
+  ankle_pitch_l_joint: 100.0
+  ankle_pitch_r_joint: 100.0
+  shoulder_roll_l_joint: 60.0
+  shoulder_roll_r_joint: 60.0
+  ankle_roll_l_joint: 50.0
+  ankle_roll_r_joint: 50.0
+  shoulder_yaw_l_joint: 36.0
+  shoulder_yaw_r_joint: 36.0
+  elbow_pitch_l_joint: 60.0
+  elbow_pitch_r_joint: 60.0
+  elbow_yaw_l_joint: 36.0
+  elbow_yaw_r_joint: 36.0
+  wrist_pitch_l_joint: 36.0
+  wrist_pitch_r_joint: 36.0
+  wrist_roll_l_joint: 36.0
+  wrist_roll_r_joint: 36.0
+
+# The existing real-robot interface converts serial ankle commands to parallel
+# ankle commands and clears ankle tau. This adapter encodes the desired serial
+# ankle torque as a small position offset only inside this policy.
+ankle_torque_adapter: false
+ankle_adapter_min_kp: 1.0
+
+joint_xml:
+  - hip_pitch_l_joint
+  - hip_roll_l_joint
+  - hip_yaw_l_joint
+  - knee_pitch_l_joint
+  - ankle_pitch_l_joint
+  - ankle_roll_l_joint
+  - hip_pitch_r_joint
+  - hip_roll_r_joint
+  - hip_yaw_r_joint
+  - knee_pitch_r_joint
+  - ankle_pitch_r_joint
+  - ankle_roll_r_joint
+  - waist_yaw_joint
+  - waist_roll_joint
+  - waist_pitch_joint
+  - shoulder_pitch_l_joint
+  - shoulder_roll_l_joint
+  - shoulder_yaw_l_joint
+  - elbow_pitch_l_joint
+  - elbow_yaw_l_joint
+  - wrist_pitch_l_joint
+  - wrist_roll_l_joint
+  - shoulder_pitch_r_joint
+  - shoulder_roll_r_joint
+  - shoulder_yaw_r_joint
+  - elbow_pitch_r_joint
+  - elbow_yaw_r_joint
+  - wrist_pitch_r_joint
+  - wrist_roll_r_joint
