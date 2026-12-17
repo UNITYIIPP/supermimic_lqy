@@ -114,6 +114,7 @@ def from_partymimic(ckpt: dict) -> dict:
     dec_hidden=widths(args["dec_hidden"]),
     interface=interface,
     kp_skip=bool(args.get("kp_skip")),
+    kp_current_q=False,  # Original PartyMimic checkpoints use the goal alone.
     kp_hidden=widths(args.get("kp_hidden", "1024,1024,512")),
     kp_aux=float(args.get("kp_aux") or 0.0),
   )

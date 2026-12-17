@@ -140,10 +140,11 @@ CUDA_VISIBLE_DEVICES=1 .venv/bin/python tests/party/smoke_env.py --motion-dir da
 # 5) 5 点式（sparse5）接口：--runner.learner.interface sparse5
 #    策略的目标只含骨盆、头(waist_pitch_link)、左右腕、左右踝的位姿（每帧 51 维 x 10 帧 = 510 维），
 #    不含参考关节位置/速度；其余（观测、世界模型、奖励、采样、优化）与 joint 接口相同。
-#    训练开始前先拟合 kp2q（目标 -> 下一帧参考关节位置，约 4-5 分钟），之后冻结在策略里。
+#    新训练默认拟合 kp2q（510 维目标 + 29 维当前关节角偏移 -> 下一帧参考关节角偏移），之后冻结。
+#    回放和部署从最新一帧 proprio 读取关节角偏移，ONNX 外部接口不变。
 # ---------------------------------------------------------------------------
 
-# 训练：默认参数 = PartyMimic 的 5 点式参考 run（kp_skip 开、kp_aux 1.0、kp_hidden 1024,1024,512、kp_steps 20000）
+# 训练：kp_skip 和 kp_current_q 默认开启，kp_aux 1.0、kp_hidden 1024,1024,512、kp_steps 20000
 #    4096 环境约需 25 GB 空闲显存；W&B 在线不可用时用 offline，之后 wandb sync
 CUDA_VISIBLE_DEVICES=2 WANDB_MODE=offline .venv/bin/python \
   src/supermimic/scripts/train.py SuperMimic-Party-EVT \
@@ -153,6 +154,7 @@ CUDA_VISIBLE_DEVICES=2 WANDB_MODE=offline .venv/bin/python \
   --runner.mdp.motion-prior /mnt/dataset/lqi3lr/dyh/PartyMimic/data/motions_seed_dex_all_filter_evt2_feasible_lafan40_prior.npz \
   --runner.run-name evt_party_sparse5_seed_dex_lafan40
 #    断点续训：再加 --runner.resume logs/SuperMimic-Party-EVT/<run>/party.pt（接口必须相同，kp2q 从存档读取，不重新拟合）
+#    用旧版 510 维 kp2q 存档续训或初始化时加 --runner.learner.kp-current-q False。
 
 # Sparse5 腕部负载训练（独立示例，默认不执行）。25% 双手空载，其余环境左右腕各采样一次 0～2 kg。
 # wrist-payload 和 wrist-kernel 可独立置 0。续训时保持负载开关一致，开启后 xi 从 33 维变为 35 维。

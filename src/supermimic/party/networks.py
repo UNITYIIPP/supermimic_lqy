@@ -222,8 +222,8 @@ class Policy(nn.Module):
     ``(q_ref(f+1) - q0) / alpha``, with ``q_ref(f+1)`` read from the raw goal at
     that offset.
   - ``kp_hidden`` (sparse5 interface, whose goal has no joints): it is
-    ``kp2q(goal) / alpha``, ``kp2q`` a frozen MLP from the raw goal to
-    ``q_ref(f+1) - q0`` that is fit to the motion library before training.
+    ``kp2q(x) / alpha``. The frozen MLP predicts ``q_ref(f+1) - q0`` from
+    the raw goal and, when enabled, the current observed joint offsets.
   - neither: the action base is the default pose.
 
   ``kp_aux`` > 0 adds a linear head ``aux`` on the motion latent with that many
@@ -244,6 +244,7 @@ class Policy(nn.Module):
     dec_hidden: Sequence[int] = (2048, 1024, 512, 256),
     kp_hidden: Sequence[int] | None = None,
     kp_aux: int = 0,
+    kp_current_q: bool = False,
   ):
     super().__init__()
     self.hist, self.obs_err, self.ref_off = hist, KP_ERR_DIM, ref_offset
@@ -260,10 +261,16 @@ class Policy(nn.Module):
     self.obs_norm = RunningNorm(obs_dim)
     self.goal_norm = RunningNorm(goal_dim)
     self.kp2q = None
+    self.kp_current_q = kp_current_q
     if kp_hidden is not None:
-      self.kp2q = FrozenMLP(goal_dim, kp_hidden, act_dim)
+      kp_dim = goal_dim + (act_dim if kp_current_q else 0)
+      self.kp2q = FrozenMLP(kp_dim, kp_hidden, act_dim)
       self.register_buffer("kp_alpha", torch.tensor(alpha, dtype=torch.float32))
     self.aux = nn.Linear(z_dim, kp_aux) if kp_aux else None
+
+  def kp_input(self, goal: torch.Tensor, q_delta: torch.Tensor) -> torch.Tensor:
+    """Raw features for KP2Q's own standardization, shared by fitting and control."""
+    return torch.cat((goal, q_delta), -1) if self.kp_current_q else goal
 
   def encode(self, goal: torch.Tensor) -> torch.Tensor:
     """Motion latent from the goal (reference only, independent of the state)."""
@@ -285,7 +292,8 @@ class Policy(nn.Module):
       q_ref = goal[..., self.ref_off : self.ref_off + self.act_dim]
       a = a + (q_ref - self.ref_q0) / self.ref_alpha
     if self.kp2q is not None:
-      a = a + self.kp2q(goal) / self.kp_alpha
+      x = self.kp_input(goal, obs_hist[..., -1, : self.act_dim])
+      a = a + self.kp2q(x) / self.kp_alpha
     return a
 
 

@@ -49,8 +49,10 @@ class PartyLearnerCfg:
   joint positions / velocities per goal frame; ``sparse5`` = poses of the pelvis,
   head, wrists and ankles per goal frame (no joint or velocity channel)."""
   kp_skip: bool = True
-  """sparse5: reference-action skip on an estimated reference, a frozen MLP from
-  the goal to ``q_ref(f+1) - q0`` fit to the motion library before training."""
+  """sparse5: add a frozen MLP's estimate of ``q_ref(f+1) - q0`` to the action base."""
+  kp_current_q: bool = True
+  """Append current joint positions relative to the default pose to the KP2Q goal.
+  Set False for checkpoints trained with the goal alone."""
   kp_hidden: tuple[int, ...] = (1024, 1024, 512)
   """sparse5: hidden widths of that MLP."""
   kp_steps: int = 20_000
@@ -247,6 +249,7 @@ class PartyLearner:
       dec_hidden=cfg.dec_hidden,
       kp_hidden=cfg.kp_hidden if self.kp_skip else None,
       kp_aux=self.K * J if self.kp_aux > 0 else 0,
+      kp_current_q=cfg.kp_current_q,
     ).to(device)
     self.critic = Critic(
       inv_dim(J) + self.mdp.critic_extra + self.goal_dim, cfg.critic_hidden
@@ -324,7 +327,7 @@ class PartyLearner:
 
   # ------------------------------------------------------------------ sparse5
   def fit_kp2q(self, seed: int = 0) -> None:
-    """sparse5: fit ``kp2q`` (goal -> ``q_ref(f+1) - q0``) on all library frames
+    """sparse5: fit ``kp2q`` to predict ``q_ref(f+1) - q0`` on all library frames
     but a held-out 5 %, and freeze it in the policy. A run that starts from a
     checkpoint takes it from there instead."""
     if not self.kp_skip:
@@ -337,15 +340,16 @@ class PartyLearner:
     val, train = perm[:n_val], perm[n_val:]
 
     def data(f):
-      return motion.goal(f, K), motion.q[motion.future_frames(f, K)[:, 0]] - q0
+      x = self.pi.kp_input(motion.goal(f, K), motion.q[f] - q0)
+      return x, motion.q[motion.future_frames(f, K)[:, 0]] - q0
 
     def draw(n: int):
       return train[torch.randint(len(train), (n,), device=dev, generator=g)]
 
     with torch.no_grad():
-      x0 = motion.goal(draw(65536), K)
+      x0, _ = data(draw(65536))
       mu, sd = x0.mean(0), x0.std(0).clamp(min=1e-3)
-    net = networks.mlp(self.goal_dim, cfg.kp_hidden, self.J).to(dev)
+    net = networks.mlp(mu.numel(), cfg.kp_hidden, self.J).to(dev)
     opt = torch.optim.Adam(net.parameters(), lr=1e-3)
     t0 = time.time()
     for step in range(cfg.kp_steps):

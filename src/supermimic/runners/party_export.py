@@ -220,6 +220,7 @@ def build_policy(ckpt: dict) -> Policy:
     dec_hidden=learner["dec_hidden"],
     kp_hidden=learner["kp_hidden"] if sparse5 and learner["kp_skip"] else None,
     kp_aux=K * J if sparse5 and learner["kp_aux"] > 0 else 0,
+    kp_current_q=learner.get("kp_current_q", False),
   )
   pi.load_state_dict(ckpt["pi"])
   return pi.eval()
